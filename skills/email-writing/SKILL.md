@@ -33,6 +33,7 @@ Write a fragment, not a page: no `<html>`, `<head>`, `<body>`, `<style>`, classe
 | `<strong>` | At most a few key words; never whole sentences |
 | `<a href="...">` | Links, with descriptive text instead of a bare URL where it reads better |
 | `<br>` | Only inside a sign-off block (`Thanks,<br>Alex`) |
+| `<code>` | A command, flag, path or other literal the reader must type exactly (`<code>ruby audit.rb --config macos.yaml</code>`); `<pre>` for a multi-line block. Text inside is exempt from the dash and Markdown rules, so never put prose in it |
 | `<table>` | Real tabular data only, styled inline: `<table style="border-collapse:collapse">` with `<td style="border:1px solid #ccc;padding:4px 8px">`; header cells in `<th>` |
 
 - Nest lists at most one level.
@@ -41,7 +42,7 @@ Write a fragment, not a page: no `<html>`, `<head>`, `<body>`, `<style>`, classe
 
 ## Characters
 
-- **Never use an em dash (—), en dash (–), horizontal bar (―) or `--`**, in the subject or the body. Rewrite the sentence instead:
+- **Never use an em dash (—), en dash (–), horizontal bar (―) or `--`**, in the subject or the body, outside `<code>` and `<pre>`. Rewrite the sentence instead:
   - an aside becomes a comma pair or parentheses;
   - an explanation after a clause becomes a colon or a new sentence;
   - a range becomes "to" ("Monday to Friday", "9 to 5", "pages 3 to 7");

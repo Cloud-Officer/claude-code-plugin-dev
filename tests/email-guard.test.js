@@ -25,6 +25,18 @@ test('ignores dashes inside markup, comments and addresses', () => {
   assert.strictEqual(run({ to: 'a--b@example.com', subject: 'Hi', body: '<!-- x --><p><a href="https://x.io/a--b">link</a></p>', body_format: 'html' }), null)
 })
 
+test('allows dashes and backticks inside closed code and pre elements', () => {
+  const body = '<p>Run this:</p><p><code>ruby audit.rb --config macos.yaml --exclude excluded-macos.yaml</code></p><pre>git log --oneline -- `file`</pre><p>Thanks,<br>Yves</p>'
+  assert.strictEqual(run({ subject: 'Hi', body, body_format: 'html' }), null)
+  assert.strictEqual(run({ subject: 'Hi', body: '<p><CODE class="x">a -- b</CODE></p>', body_format: 'html' }), null)
+})
+
+test('still denies dashes outside code, and an unclosed code element hides nothing', () => {
+  assert.match(reason({ subject: 'Hi', body: '<p><code>ls -la</code> then wait — done</p>', body_format: 'html' }), /dash in body/)
+  assert.match(reason({ subject: 'Hi', body: '<p><code>never closed -- here</p>', body_format: 'html' }), /dash in body/)
+  assert.match(reason({ subject: 'Run --config', body: GOOD, body_format: 'html' }), /dash in subject/)
+})
+
 test('visibleText drops tags and comments in one pass, keeping stray angle brackets', () => {
   assert.strictEqual(visibleText('<p>a</p><ul><li>b</li></ul>'), 'a\nb\n')
   assert.strictEqual(visibleText('x<!<!---->-- y -->z'), 'x-- y -->z')

@@ -11,6 +11,7 @@ const DASH = /[‒–—―]/
 const DOUBLE_HYPHEN = /(\s|\w)--(\s|\w)/
 const TAG_START = /[A-Za-z/!?]/
 const LINE_BREAK_TAG =/^<(br|\/p|\/li|\/div|\/h[1-6]|\/tr|\/blockquote)\b/i
+const CODE_TAG = /^<(code|pre)\b[^>]*>/i
 
 const MARKDOWN = [
   ['a Markdown bullet ("- ", "* ", "• ")', /^\s*[-*+•·▪◦]\s+\S/],
@@ -39,14 +40,28 @@ function fields(value, key = '', out = []) {
   return out
 }
 
+function codeEnd(text, i) {
+  const open = text[i] === '<' && CODE_TAG.exec(text.slice(i, i + 200))
+  if (!open) return -1
+
+  const close = '</' + open[1].toLowerCase() + '>'
+  const at = text.toLowerCase().indexOf(close, i + open[0].length)
+  return at === -1 ? -1 : at + close.length
+}
+
 function visibleText(text) {
   let out = ''
   let i = 0
 
   while (i < text.length) {
+    const code = codeEnd(text, i)
+
     if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4)
       i = end === -1 ? text.length : end + 3
+    } else if (code !== -1) {
+      out += ' '
+      i = code
     } else if (text[i] === '<' && TAG_START.test(text[i + 1] ?? '') && text.indexOf('>', i + 1) !== -1) {
       const end = text.indexOf('>', i + 1)
       if (LINE_BREAK_TAG.test(text.slice(i, end + 1))) out += '\n'
