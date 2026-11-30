@@ -1095,6 +1095,34 @@ Values are cached for 24 hours in `~/.cache/co-dev/compliance/` (the last cached
 
 The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, needs `node`). It blocks `git worktree add` when the new worktree is not inside the repository under `.claude/worktrees/` or `.worktrees/`, so sessions cannot leave `<repo>-<branch>` folders next to the repo. The denial tells Claude where to put the worktree instead.
 
+### Run guard hook
+
+A `PreToolUse` hook on `Bash` (`hooks/run-guard.js`, needs `node`) keeps test, lint and build runs from hanging or losing their output. It applies to every skill and session, and recognizes:
+
+* Tests: Rails, RSpec, PHPUnit, Pest, Behat, pytest, unittest, coverage, tox, Jest, Vitest, Playwright, npm/pnpm/yarn/bun and Node tests, Go, .NET, Swift, Cargo, Maven, CTest, Mix, `make test`, and project scripts such as `bin/ci` or `./script/test.sh`
+* Linters: `linters`, and RuboCop, ESLint, Ruff, SwiftLint, golangci-lint, Semgrep, Trivy, Brakeman, PHPStan and similar, unless they are given named files
+* Builds: `xcodebuild`, Gradle, Swift, Cargo, Maven, CMake, `tsc`, `npm run build`, `next build`, `vite build` and `docker build`
+
+It also looks inside `docker compose exec`, `docker run`, `xargs`, `bash -c` and version managers. Database queries, deployments, cloud CLIs and the Xcode MCP tools are not covered. It denies the command when the run:
+
+* Is piped into something that stops reading early (`head`, `grep -m`, `grep -q`, `sed q`, `awk exit`), which leaves a parallel run waiting forever
+* Has no hard limit (`timeout -k 10 300 ...`), or one over 300 seconds (900 for builds and project scripts). Claude Code's own timeout only moves a command to the background
+* Repeats the same full suite with nothing changed in between
+
+The denial gives the form to use, which saves the output to a file. The limit is not required when neither `timeout` nor `gtimeout` is installed (`brew install coreutils`). `CO_DEV_RUN_GUARD_MAX` sets another maximum in seconds, and `CO_DEV_RUN_GUARD=off` disables the hook. Commands the parser cannot read are allowed.
+
+### Work budget hook
+
+`hooks/work-budget.js` (needs `node`) times each `work-issue` run and tells Claude when the time spent does not match the work:
+
+| Change size | Warning | Stop |
+| --- | --- | --- |
+| Small (up to 5 edits) | 20 min | 40 min |
+| Medium (6 to 20) | 25 min | 45 min |
+| Large (over 20) | 40 min | 60 min |
+
+Gradle, Xcode and Swift projects get 1.5 times as long. Time waiting for you is not counted, each agent of a batch has its own clock, and opening the pull request ends it. It also reports a run repeated with no file change, the same command failing three times in a row, verification that takes over three times as long as the rest of the work, and a run killed at its limit. At the stop, Claude opens the pull request if the targeted tests pass, or reports what blocks it. The hook only adds messages and never blocks a command. State is kept in `~/.cache/co-dev/work-budget/` and removed when the session ends. `CO_DEV_WORK_BUDGET=off` disables it.
+
 ### Email guard hook
 
 A `PreToolUse` hook on mail MCP tools (`hooks/email-guard.js`, needs `node`) checks every draft, send, reply or forward call from a tool whose name contains `mail` or `outlook` (for example the Google Workspace MCP's `draft_gmail_message` and `send_gmail_message`, or an Outlook / Microsoft 365 MCP). It denies the call when the subject or body contains an em dash, an en dash or `--` outside `<code>` or `<pre>` (so a command such as `ruby audit.rb --config macos.yaml` can be written exactly), when the body contains Markdown (`-` bullets, `#` headings, `**bold**`, `[text](url)` links, backticks, pipe tables), or when the body format is plain text instead of HTML. The denial tells Claude what to fix, and the `email-writing` skill has the full house style. Because a draft is stored on the mail server, an HTML body with real `<ul><li>` lists looks native in macOS Mail, Mimestream, Outlook and Gmail alike; no client detection is needed. Set `CO_DEV_EMAIL_GUARD=off` to disable it for a session. Email sent through a CLI such as `gmail` is not checked.

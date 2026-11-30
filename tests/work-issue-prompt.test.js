@@ -36,6 +36,13 @@ for (const issue of [{ tracker: 'github', ref: '42' }, { tracker: 'jira', ref: '
     })
   }
 
+  test('implement prompt bounds every run and says what to do at the time budget (' + issue.tracker + ')', () => {
+    const prompt = squash(buildImplementPrompt(issue))
+    assert.ok(prompt.includes('timeout -k 10 300 <command> > "$LOG" 2>&1'))
+    assert.ok(prompt.includes('Never run the full suite when the repository has CI tests'))
+    assert.ok(prompt.includes('The tests gate is never waived'))
+  })
+
   test('implement prompt does not defer test rules to a skill the agent cannot load (' + issue.tracker + ')', () => {
     assert.doesNotMatch(buildImplementPrompt(issue), /rather than from a restatement here/)
   })
