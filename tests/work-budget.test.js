@@ -1,0 +1,236 @@
+'use strict'
+
+const { test, beforeEach, afterEach } = require('node:test')
+const assert = require('node:assert')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { execFileSync, spawnSync } = require('node:child_process')
+const { decide, budgetFor, exitCode, isWorkIssue } = require('../hooks/work-budget.js')
+
+const MIN = 60000
+let dir
+let repo
+let now
+
+const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+const deps = (env = {}) => ({ env, now, stateDir: path.join(dir, 'state'), git })
+const send = (event, extra = {}, env) => decide({ hook_event_name: event, session_id: 's1', cwd: repo, ...extra }, deps(env))
+const text = out => out?.hookSpecificOutput?.additionalContext ?? null
+const start = () => send('PreToolUse', { tool_name: 'Skill', tool_input: { skill: 'co-dev:work-issue' } })
+const bash = (command, extra = {}) => text(send('PostToolUse', { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'rc=0' }, ...extra }))
+const edit = (extra = {}) => text(send('PostToolUse', { tool_name: 'Edit', tool_input: {}, ...extra }))
+const stateFiles = () => fs.existsSync(path.join(dir, 'state')) ? fs.readdirSync(path.join(dir, 'state')).sort() : []
+
+beforeEach(() => {
+  now = 1_000_000_000_000
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-budget-'))
+  repo = path.join(dir, 'repo')
+  fs.mkdirSync(repo)
+  git(repo, ['init', '-q'])
+  git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'])
+})
+
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+test('does nothing outside work-issue', () => {
+  now += 600 * MIN
+  assert.strictEqual(bash('npm test'), null)
+  send('PreToolUse', { tool_name: 'Skill', tool_input: { skill: 'co-dev:create-issue' } })
+  assert.deepStrictEqual(stateFiles(), [])
+})
+
+test('recognises the skill name only', () => {
+  for (const n of ['work-issue', 'co-dev:work-issue', '/work-issue']) assert.ok(isWorkIssue(n))
+  for (const n of ['rework-issue', 'work-issues', '', undefined]) assert.ok(!isWorkIssue(n))
+})
+
+test('warns once, then stops once', () => {
+  start()
+  now += 19 * MIN
+  assert.strictEqual(edit(), null)
+  now += MIN
+  assert.match(edit(), /Time warning: 20 min.*small change \(2 edits\).*limit is 40 min/)
+  assert.strictEqual(edit(), null)
+  now += 20 * MIN
+  assert.match(edit(), /Time budget reached.*Never waive the tests gate/)
+  assert.strictEqual(edit(), null)
+})
+
+test('starts from a typed slash command too', () => {
+  send('UserPromptExpansion', { command_name: 'co-dev:work-issue' })
+  now += 21 * MIN
+  assert.match(edit(), /Time warning/)
+})
+
+test('budgets grow with the change and for mobile projects', () => {
+  const at = (edits, mobile, changed) => budgetFor({ edits, mobile, changed })
+  assert.deepStrictEqual([at(5).name, at(6).name, at(20).name, at(21).name, at(0, false, 30).name], ['small', 'medium', 'medium', 'large', 'large'])
+  assert.deepStrictEqual([at(0, true).warn, at(0, true).stop], [30 * MIN, 60 * MIN])
+  fs.writeFileSync(path.join(repo, 'gradlew'), '')
+  start()
+  now += 25 * MIN
+  assert.strictEqual(edit(), null)
+})
+
+test('excludes time waiting for the user', () => {
+  start()
+  send('Stop', { background_tasks: [] })
+  now += 60 * MIN
+  send('UserPromptSubmit')
+  assert.strictEqual(edit(), null)
+  send('PreToolUse', { tool_name: 'AskUserQuestion' })
+  now += 60 * MIN
+  send('PostToolUse', { tool_name: 'AskUserQuestion' })
+  now += 19 * MIN
+  assert.strictEqual(edit(), null)
+  now += MIN
+  assert.match(edit(), /20 min/)
+})
+
+test('counts time spent waiting on a background run', () => {
+  start()
+  send('Stop', { background_tasks: [{ status: 'running' }] })
+  now += 21 * MIN
+  send('UserPromptSubmit')
+  assert.match(edit(), /Time warning: 21 min/)
+})
+
+test('flags a repeat with no file change, once, and clears it after a change', () => {
+  start()
+  assert.strictEqual(bash('timeout -k 10 300 npm test > a 2>&1'), null)
+  assert.match(bash('timeout -k 10 300 npm test | tail -3'), /`npm test` ran again and no file changed/)
+  assert.strictEqual(bash('npm test'), null)
+  fs.writeFileSync(path.join(repo, 'new.txt'), '1')
+  assert.strictEqual(bash('npm test'), null)
+  fs.writeFileSync(path.join(repo, 'new.txt'), '22')
+  assert.strictEqual(bash('npm test'), null)
+  assert.match(bash('npm test'), /No progress/)
+})
+
+test('sizes the change from the branch when files are edited by shell', () => {
+  git(repo, ['update-ref', 'refs/remotes/origin/HEAD', 'HEAD'])
+  start()
+  for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(repo, 'f' + i), '')
+  bash('npm test')
+  now += 20 * MIN
+  assert.strictEqual(edit(), null)
+  now += 5 * MIN
+  assert.match(edit(), /medium change/)
+})
+
+test('follows a leading cd and tolerates a folder that is not a repository', () => {
+  start()
+  const other = path.join(dir, 'other')
+  fs.mkdirSync(other)
+  assert.strictEqual(bash('cd ' + other + ' && npm test'), null)
+  assert.strictEqual(bash('cd ' + other + ' && npm test'), null)
+  assert.strictEqual(bash('npm run lint'), null)
+})
+
+test('flags the third failure in a row and resets on success', () => {
+  start()
+  const attempt = (n, rc) => {
+    fs.writeFileSync(path.join(repo, 'f.txt'), String(n).repeat(n + 1))
+    return bash('npm test', { tool_response: { stdout: 'rc=' + rc } })
+  }
+  assert.strictEqual(attempt(1, 1), null)
+  assert.strictEqual(attempt(2, 0), null)
+  assert.strictEqual(attempt(3, 1), null)
+  assert.strictEqual(attempt(4, 1), null)
+  assert.match(attempt(5, 1), /failed 3 times in a row/)
+  assert.strictEqual(attempt(6, 1), null)
+})
+
+test('reads the exit code from output, text responses and failure events', () => {
+  assert.strictEqual(exitCode({ tool_response: { stdout: 'x\nrc=124 log=/t' } }), 124)
+  assert.strictEqual(exitCode({ tool_response: 'rc=0' }), 0)
+  assert.strictEqual(exitCode({ tool_response: { stdout: 'rc=0\nrc=2' } }), 2)
+  assert.strictEqual(exitCode({ hook_event_name: 'PostToolUseFailure', error: 'Exit code 1' }), 1)
+  assert.strictEqual(exitCode({}), 0)
+})
+
+test('reports a run killed at its limit', () => {
+  start()
+  assert.match(bash('npm test', { tool_response: { stdout: 'rc=137' } }), /hard time limit and was killed \(rc=137\)/)
+})
+
+test('flags verification that outweighs the work', () => {
+  start()
+  now += 6 * MIN
+  assert.match(bash('npm test', { duration_ms: 5.5 * MIN }), /verification is taking most of the time/)
+  assert.strictEqual(edit(), null)
+})
+
+test('background runs do not count as failures', () => {
+  start()
+  for (let i = 0; i < 3; i++) {
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'x'.repeat(i + 1))
+    assert.strictEqual(bash('npm test', { tool_input: { command: 'npm test', run_in_background: true }, tool_response: { stdout: 'rc=1' } }), null)
+  }
+})
+
+test('opening the pull request ends the clock', () => {
+  for (const extra of [{ tool_name: 'Bash', tool_input: { command: 'PR_URL=$(gh pr create --base master)' } }, { tool_name: 'mcp__github__create_pull_request' }]) {
+    start()
+    send('PostToolUse', extra)
+    assert.deepStrictEqual(stateFiles(), [])
+  }
+  start()
+  bash("git commit -F - <<'EOF'\ngh pr create\nEOF")
+  assert.strictEqual(stateFiles().length, 1)
+})
+
+test('a batch gives each agent its own clock and the main session none', () => {
+  start()
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { script: "export const meta = {\n  name: 'work-issue-parallel'" } })
+  edit({ agent_id: 'a1' })
+  now += 10 * MIN
+  edit({ agent_id: 'a2' })
+  now += 11 * MIN
+  assert.match(edit({ agent_id: 'a1' }), /Time warning: 21 min/)
+  assert.strictEqual(edit({ agent_id: 'a2' }), null)
+  assert.strictEqual(edit(), null)
+  send('SessionEnd')
+  assert.deepStrictEqual(stateFiles(), [])
+})
+
+test('helper agents of a single issue have no clock', () => {
+  start()
+  now += 60 * MIN
+  assert.strictEqual(edit({ agent_id: 'explore' }), null)
+})
+
+test('a new issue restarts the clock and old state expires', () => {
+  start()
+  now += 39 * MIN
+  start()
+  now += 5 * MIN
+  assert.strictEqual(edit(), null)
+  now += 13 * 60 * MIN
+  assert.strictEqual(edit(), null)
+})
+
+test('ignores unsafe ids, other workflows and the off switch', () => {
+  send('PreToolUse', { session_id: '../x', tool_name: 'Skill', tool_input: { skill: 'work-issue' } })
+  send('PreToolUse', { agent_id: '../x', tool_name: 'Skill', tool_input: { skill: 'work-issue' } })
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { script: 'export const meta = {}' } })
+  send('PreToolUse', { tool_name: 'Skill', tool_input: { skill: 'work-issue' } }, { CO_DEV_WORK_BUDGET: 'off' })
+  send('SessionEnd')
+  assert.deepStrictEqual(stateFiles(), [])
+})
+
+test('hooks.json wires both hooks to every event they handle', () => {
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks', 'hooks.json'), 'utf8'))
+  const wired = (event, file, matcher) => (hooks[event] || []).some(h => (matcher === undefined || new RegExp('^(?:' + (h.matcher ?? '.*') + ')$').test(matcher)) && h.hooks.some(c => c.command.includes(file)))
+  assert.ok(wired('PreToolUse', 'run-guard.js', 'Bash'))
+  for (const tool of ['Skill', 'Workflow', 'AskUserQuestion']) assert.ok(wired('PreToolUse', 'work-budget.js', tool))
+  for (const event of ['PostToolUse', 'PostToolUseFailure']) for (const tool of ['Bash', 'Edit', 'Write', 'mcp__plugin_co-dev_github__create_pull_request']) assert.ok(wired(event, 'work-budget.js', tool))
+  assert.ok(wired('UserPromptExpansion', 'work-budget.js', 'co-dev:work-issue'))
+  for (const event of ['UserPromptSubmit', 'Stop', 'SessionEnd']) assert.ok(wired(event, 'work-budget.js'))
+})
+
+test('runs as a hook: silent and exit 0 on bad input', () => {
+  const junk = spawnSync('node', [path.join(__dirname, '..', 'hooks', 'work-budget.js')], { input: 'not json' })
+  assert.deepStrictEqual([junk.status, junk.stdout.toString()], [0, ''])
+})

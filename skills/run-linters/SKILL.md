@@ -1,7 +1,7 @@
 ---
 name: run-linters
 description: Run linters, lint the code, check code style, or fix linting issues. Use when the user wants to lint, run linters, check code quality, verify code style, fix linting errors, or run code checks after completing code modifications.
-allowed-tools: Bash(linters:*), Bash(awk:*), Bash(basename:*), Bash(bundle:*), Bash(cargo:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(diff:*), Bash(dirname:*), Bash(echo:*), Bash(find:*), Bash(go:*), Bash(golangci-lint:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(make:*), Bash(mkdir:*), Bash(npm:*), Bash(npx:*), Bash(pnpm:*), Bash(python3:*), Bash(rake:*), Bash(rubocop:*), Bash(ruff:*), Bash(sed:*), Bash(shellcheck:*), Bash(sort:*), Bash(swiftlint:*), Bash(tail:*), Bash(tee:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Bash(xargs:*), Bash(yamllint:*), Bash(yarn:*), Read, Edit
+allowed-tools: Bash(linters:*), Bash(timeout:*), Bash(gtimeout:*), Bash(mktemp:*), Bash(awk:*), Bash(basename:*), Bash(bundle:*), Bash(cargo:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(diff:*), Bash(dirname:*), Bash(echo:*), Bash(find:*), Bash(go:*), Bash(golangci-lint:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(make:*), Bash(mkdir:*), Bash(npm:*), Bash(npx:*), Bash(pnpm:*), Bash(python3:*), Bash(rake:*), Bash(rubocop:*), Bash(ruff:*), Bash(sed:*), Bash(shellcheck:*), Bash(sort:*), Bash(swiftlint:*), Bash(tail:*), Bash(tee:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Bash(xargs:*), Bash(yamllint:*), Bash(yarn:*), Read, Edit
 ---
 
 # Run Linters
@@ -52,10 +52,12 @@ If neither the `linters` wrapper nor any recognised linter config is found, stop
 
 ## Step 1: Run Linters
 
+**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for Gradle, `xcodebuild` and `swift`; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed. `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
+
 Execute the `linters` command which auto-detects active linters in the current repository and runs them with proper configurations:
 
 ```bash
-linters
+LOG=$(mktemp); timeout -k 10 300 linters > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"
 ```
 
 ## Step 2: Analyze Results
@@ -72,7 +74,7 @@ For each issue reported:
 1. Read the affected file
 2. Understand the linting error
 3. Fix the issue **in the source code** using Edit tool
-4. Re-run `linters` to verify the fix
+4. Re-run `linters` to verify the fix — once all the reported issues are fixed, never when no file changed since the last run
 
 Repeat until all issues are resolved.
 

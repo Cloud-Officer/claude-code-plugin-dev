@@ -224,6 +224,23 @@ Exact names only — never substring containment (`non-bug` must not match `bug`
 
 For Jira issues, always use `<issue>: <description>` (the Jira key is the prefix).
 
+## Time budget
+
+Local verification must not cost more than the change. A hook times each issue from the start of this skill to the opening of its PR (each agent of a batch has its own clock; time waiting for the user is excluded):
+
+| Change size | Warning | Stop |
+| --- | --- | --- |
+| Small (up to 5 edits) | 20 min | 40 min |
+| Medium (6 to 20) | 25 min | 45 min |
+| Large (over 20) | 40 min | 60 min |
+
+Gradle, Xcode and Swift projects get 1.5 times as long. The hook also reports a run repeated with no file change, the same command failing three times in a row, verification taking over three times as long as the rest of the work, and a run killed at its limit.
+
+- **At a warning or a no-progress message:** tell the user in one line what is slow and why, then run no more full suites or repeat lint runs. Continue with targeted tests and leave the rest to CI.
+- **At the stop, targeted tests passing:** open the PR now (with the usual confirmation unless auto-PR mode is on), let CI decide, and list in the PR body what was not run locally.
+- **At the stop, targeted tests not passing:** stop and report what blocks it; in a batch, return `success:false` with `block_reason`. The tests gate is never waived.
+- **Never wait without a limit.** Every background command carries its own `timeout -k`, so a notification always comes. Do not tell the user a run is progressing unless you read its log and saw it move.
+
 ## Workflow (sequential mode — single issue)
 
 This is the full interactive flow for **one** issue. For two or more issues, use Parallel mode above instead; it reuses these same rules (issue-type detection, the test hard-gate, commit/PR conventions) but runs them per-issue in isolated worktrees.
@@ -378,6 +395,8 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
    Do not advance to the PR unless the change is covered by tests that pass, or it falls into the narrow no-test exception below. This step belongs in the TodoWrite list (step 0) so it cannot be skipped silently.
 
    **Use the `write-tests` skill to author them.** This step owns the *gate* (no behavior change ships untested); `write-tests` is *how* you satisfy it. That skill owns the framework detection, the case matrix, the coverage floor and its per-language carve-outs — this step does not restate them.
+
+   **Targeted tests locally, full suite in CI.** Run the tests that cover the change and its callers, in the form `write-tests` Step 5 gives. Run the full suite locally only when the repository has no CI tests, and then once. Run the linters once, and again only after a fix.
 
    1. **Bug fixes need a regression test that fails before the fix and passes after** — run it both ways and state that you confirmed both.
 
@@ -568,6 +587,7 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
 - Run `gh`/`jira`/`git push` from the target repo's directory so direnv loads the right `GITHUB_TOKEN`/Jira token (see "Run from the target repo's directory" above) — step 3 `cd`s into `$REPO_ROOT`/the worktree; stay there
 - No change ships without tests: step 8 is a hard gate — any behavior-altering change (Bug, Feature, or Task) must be covered by unit tests that pass before the PR is created. Bug fixes need a regression test that fails before the fix and passes after. The only exception is changes with no unit-testable logic (pure copy/i18n, assets, formatting, config/docs, generated files), and that exception must be stated explicitly to the user — never skipped silently or excused with "hard to test"
+- Every test, lint or build command has a hard `timeout -k` and saves its output to a file; act on the time budget messages as `## Time budget` says
 - No change ships with stale docs: step 8b is a hard gate — grep the repo's docs (README, `docs/architecture.md`, `docs/db.md`, `docs/user-guide.md`, CHANGELOG, CLAUDE.md, `.env.example`, API specs…) for every name the diff touched, update what is stale in the same branch, and report the docs updated or the docs checked. "No doc file in the diff" is the usual sign this step was skipped, not proof it was unnecessary
 - Never create a PR without user confirmation, unless `WORK_ISSUE_AUTO_PR` is set to `1`/`true`/`yes` (auto-PR mode) — then open it as soon as its gates pass
 - Parallel mode never asks "separate or combined PRs?": follow the user's instruction if given, else combine only branches that really conflict (`git merge-tree`) and open separate PRs for the rest

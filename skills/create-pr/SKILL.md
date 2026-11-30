@@ -259,6 +259,6 @@ If the section is required, write a paragraph explaining the breaking changes, c
 - Run from the repo whose changes you are PR-ing (see "Run from the target repo's directory" above) — `gh`/`git push` use the `GITHUB_TOKEN` direnv loads for the current directory, so the wrong directory means the wrong token
 - NEVER add "Generated with Claude Code" or similar signatures to commit messages or PR body
 - NO emojis unless explicitly requested
-- Before generating PR content, ensure the `run-linters` skill has been executed to verify code quality
+- Before generating PR content, ensure the `run-linters` skill has been executed to verify code quality — once; when it already passed and no file changed since, do not run it again, and never run the linters or the test suite again after the PR is open (CI does)
 - After pushing, watch CI **in the background** (Step 6), unless the caller passed the caller-watches-CI argument — read status with the Actions runs REST API (`actions/runs?head_sha=…` → `/jobs`), not `gh pr checks` (the fine-grained PAT can't read check runs). Run the poll with `run_in_background: true` so the session is not blocked, and bound it so it also exits when no run exists for the SHA; then triage when it reports — the PR is not done while a required check is red. Xcode Cloud results don't appear in `actions/runs` — use the `appstore` skill for those.
 - The skill is not done until Step 7 has run (or has been deliberately skipped because of a worktree). Do not stop after printing the Step 2 block.

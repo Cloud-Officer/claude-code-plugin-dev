@@ -133,7 +133,9 @@ for a larger suite.
 
 ## Step 5: Run and iterate to green
 
-Run the suite (narrowly — just the new/affected tests first), read failures, fix, repeat until green. Then measure coverage — Step 6 is mandatory; only its scope is negotiable, so run it on the changed files first.
+**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for Gradle, `xcodebuild` and `swift`; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed. `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
+
+Run the suite (narrowly — just the new/affected tests first; the full suite is CI's job, so run it locally only when the repository has no CI tests), read failures, fix, repeat until green. Then measure coverage — Step 6 is mandatory; only its scope is negotiable, so run it on the changed files first.
 
 | Language | Run (narrow → full) | Coverage |
 | --- | --- | --- |
@@ -186,7 +188,7 @@ Coverage is part of this skill, not an afterthought. Measure it on the code unde
 
 Procedure:
 
-1. Run coverage scoped to the changed files/module (table below), reading **both line and branch**.
+1. Run coverage scoped to the changed files/module (table below), reading **both line and branch** — in the same run as the tests when the tool allows it.
 2. If below target, add tests for the uncovered lines and branches that matter — error paths, guard clauses, each branch/enum value — not trivial padding, and don't chase 100%. Re-run.
 3. Report the **actual** line/branch percentages and whether the target was met.
 
