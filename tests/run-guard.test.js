@@ -48,6 +48,20 @@ test('requires a hard timeout on every runner', () => {
   denied('timeout -k 10 0 rspec', /no limit/)
 })
 
+test('covers other runners, linters, builds and scripts', () => {
+  for (const c of ['cargo test', 'cargo clippy -- -D warnings', 'mvn -q verify', './mvnw test', 'make test', 'make -j8 check', 'cmake --build build', 'ctest --test-dir build', 'vendor/bin/behat', 'tox', 'mix test', 'coverage run -m unittest discover', 'python -m coverage run -m pytest', 'npm run build', 'npm run lint:fix', 'tsc --noEmit', 'npx next build', 'docker build -t x .', 'docker compose build', 'dotnet build', 'rubocop', 'npx eslint .', 'ruff check', 'swiftlint lint --strict', 'golangci-lint run', 'semgrep scan', 'trivy fs .', 'bundle exec brakeman', './script/test.sh', 'bash script/test.sh', 'bin/ci', 'sh ./run-tests.sh']) denied(c, /no hard time limit/)
+})
+
+test('looks inside containers, xargs and version managers', () => {
+  for (const c of ['docker compose exec app rspec', 'docker compose -f a.yml exec -T -e A=b app bundle exec rspec', 'docker-compose run --rm web npm test', 'docker exec -it web pytest', 'docker run --rm -v a:b image go test ./...', 'find . | xargs rspec', 'ls | xargs -n 5 -P 2 phpunit', 'rbenv exec rspec', 'direnv exec . npm test']) denied(c, /no hard time limit/)
+  denied(T + 'docker compose exec app rspec | head', /closes the pipe/)
+  for (const c of ['docker compose up -d', 'docker compose exec app bash', 'docker ps', 'docker run --rm hello', 'docker exec web', 'find . | xargs grep x', 'bash', 'bash script/deploy.sh', 'direnv allow']) allowed(c)
+})
+
+test('leaves linters on named files and unrelated subcommands alone', () => {
+  for (const c of ['rubocop app/a.rb', 'rubocop $FILES', 'flake8 "$F"', 'npx eslint src/a.ts', 'ruff check a.py', 'cargo add x', 'mvn dependency:tree', 'make clean', 'cmake -S . -B build', 'coverage report', 'next dev', 'mix deps.get', 'git log -- bin/ci', 'cat script/test.sh']) allowed(c)
+})
+
 test('accepts every spelling of a hard timeout', () => {
   for (const t of ['timeout -k 10 300', 'gtimeout -k10 5m', 'timeout --kill-after=10 300s', 'timeout -s KILL 300', 'timeout --signal=9 300', '/opt/homebrew/bin/timeout -v -k 5 60', 'A=1 timeout -k 5 "$T"']) allowed(t + ' rspec')
   allowed("timeout -k 10 300 bash -c 'cd x && rspec | tail -3'")
@@ -76,7 +90,7 @@ test('ignores text that only mentions a runner', () => {
 })
 
 test('ignores non-run invocations of the same tools', () => {
-  for (const c of ['rspec --version', 'npm install', 'npm run build', 'go build ./...', 'rails db:migrate', 'rake db:seed', 'xcodebuild -list', './gradlew --stop', './gradlew tasks', './gradlew :app:dependencies', 'swift package resolve', 'python3 script.py', 'node index.js', 'php script.php', 'ruby script.rb', 'dotnet --info']) allowed(c)
+  for (const c of ['rspec --version', 'npm install', 'npm run dev', 'go build ./...', 'rails db:migrate', 'rake db:seed', 'xcodebuild -list', './gradlew --stop', './gradlew tasks', './gradlew :app:dependencies', 'swift package resolve', 'python3 script.py', 'node index.js', 'php script.php', 'ruby script.rb', 'dotnet --info']) allowed(c)
 })
 
 test('fails open and never asks for a missing binary', () => {

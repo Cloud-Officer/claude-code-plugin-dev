@@ -236,6 +236,7 @@ function decide(input, deps = defaults()) {
   if (!state && input.agent_id !== undefined && input.agent_id !== null) {
     if (!load(statePath({ session_id: input.session_id }, deps), deps)?.batch) return null
     state = fresh(input, deps)
+    state.started -= Math.max(0, Number(input.duration_ms) || 0)
   }
   if (!state || state.batch) return null
 

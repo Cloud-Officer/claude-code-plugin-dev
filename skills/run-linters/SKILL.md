@@ -52,7 +52,7 @@ If neither the `linters` wrapper nor any recognised linter config is found, stop
 
 ## Step 1: Run Linters
 
-**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for Gradle, `xcodebuild` and `swift`; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed. `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
+**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for builds: Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed. `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
 
 Execute the `linters` command which auto-detects active linters in the current repository and runs them with proper configurations:
 

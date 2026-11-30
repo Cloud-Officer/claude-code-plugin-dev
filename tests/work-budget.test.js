@@ -12,8 +12,18 @@ const MIN = 60000
 let dir
 let repo
 let now
+let hasBase
 
-const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+const realGit = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+const git = (cwd, args) => {
+  const command = args.join(' ')
+  if (command === 'merge-base HEAD origin/HEAD') {
+    if (!hasBase) throw new Error('no base')
+    return 'base'
+  }
+  if (cwd === repo && (command === 'rev-parse HEAD' || command.startsWith('diff '))) return ''
+  return realGit(cwd, args)
+}
 const deps = (env = {}) => ({ env, now, stateDir: path.join(dir, 'state'), git })
 const send = (event, extra = {}, env) => decide({ hook_event_name: event, session_id: 's1', cwd: repo, ...extra }, deps(env))
 const text = out => out?.hookSpecificOutput?.additionalContext ?? null
@@ -24,11 +34,11 @@ const stateFiles = () => fs.existsSync(path.join(dir, 'state')) ? fs.readdirSync
 
 beforeEach(() => {
   now = 1_000_000_000_000
+  hasBase = false
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-budget-'))
   repo = path.join(dir, 'repo')
   fs.mkdirSync(repo)
-  git(repo, ['init', '-q'])
-  git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x'])
+  realGit(repo, ['init', '-q'])
 })
 
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -109,7 +119,7 @@ test('flags a repeat with no file change, once, and clears it after a change', (
 })
 
 test('sizes the change from the branch when files are edited by shell', () => {
-  git(repo, ['update-ref', 'refs/remotes/origin/HEAD', 'HEAD'])
+  hasBase = true
   start()
   for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(repo, 'f' + i), '')
   bash('npm test')
@@ -193,6 +203,11 @@ test('a batch gives each agent its own clock and the main session none', () => {
   assert.strictEqual(edit(), null)
   send('SessionEnd')
   assert.deepStrictEqual(stateFiles(), [])
+})
+
+test('an agent clock includes its first command', () => {
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  assert.match(edit({ agent_id: 'a1', duration_ms: 20 * MIN }), /Time warning: 20 min/)
 })
 
 test('helper agents of a single issue have no clock', () => {

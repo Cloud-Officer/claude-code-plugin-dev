@@ -10,7 +10,14 @@ const MAX_DEPTH = 5
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', 'command', 'exec', 'nohup', 'caffeinate', 'env', 'nice', 'stdbuf'])
 const SHELLS = new Set(['bash', 'sh', 'zsh'])
 const SCRIPT_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
-const DIRECT_TEST = new Set(['rspec', 'phpunit', 'paratest', 'pest', 'pytest', 'jest', 'vitest'])
+const DIRECT_TEST = new Set(['rspec', 'phpunit', 'paratest', 'pest', 'pytest', 'jest', 'vitest', 'behat', 'ctest', 'tox', 'nox'])
+const DIRECT_LINT = new Set(['rubocop', 'eslint', 'swiftlint', 'golangci-lint', 'ruff', 'semgrep', 'trivy', 'brakeman', 'phpstan', 'phpcs', 'mypy', 'pyright', 'pylint', 'flake8', 'ktlint', 'detekt'])
+const CARGO = new Set(['test', 'build', 'check', 'clippy', 'nextest', 'llvm-cov', 'bench'])
+const MAVEN = new Set(['test', 'compile', 'package', 'verify', 'install'])
+const PACKAGE_SCRIPT = /^(?:test|t|build|lint|typecheck|check)$|^(?:test|build|lint|check)[:_-]/
+const PROJECT_SCRIPT = /^(?:run[-_]?)?(?:tests?|specs?|ci)(?:\.(?:sh|bash|rb|py))?$/
+const DOCKER_VALUE_FLAG = /^(?:-[euwvfpl]|--(?:env|user|workdir|volume|file|project-name|name|entrypoint|index|network|env-file|profile|label|publish|mount|platform))$/
+const XARGS_VALUE_FLAG = /^-[nPILsdE]$/
 const XCODE_ACTIONS = new Set(['test', 'build', 'build-for-testing', 'test-without-building', 'analyze'])
 const GRADLE_INFO = new Set(['--stop', '--status', '--version', '-v', '--help', '-h', 'tasks', 'projects', 'dependencies', 'properties', 'help'])
 const INFO_FLAGS = new Set(['--version', '--help', '-V', '-h'])
@@ -198,6 +205,19 @@ function readTimeout(tokens) {
   return { timeout: { kill, secs: seconds(tokens[i]) }, rest: tokens.slice(i + 1) }
 }
 
+function skipFlags(tokens, valueFlag) {
+  let rest = tokens
+  while (rest[0]?.startsWith('-')) rest = rest.slice(valueFlag.test(rest[0]) ? 2 : 1)
+  return rest
+}
+
+function dockerInner(tokens) {
+  let rest = skipFlags(tokens.slice(1), DOCKER_VALUE_FLAG)
+  if (rest[0] === 'compose') rest = skipFlags(rest.slice(1), DOCKER_VALUE_FLAG)
+  if (rest[0] !== 'exec' && rest[0] !== 'run') return null
+  return skipFlags(rest.slice(1), DOCKER_VALUE_FLAG).slice(1)
+}
+
 function unwrap(tokens, inherited) {
   let rest = tokens.slice()
   let timeout = inherited
@@ -218,6 +238,14 @@ function unwrap(tokens, inherited) {
     } else if (name === 'npx' || name === 'bunx' || ((name === 'poetry' || name === 'uv') && rest[1] === 'run')) {
       rest = rest.slice(name === 'npx' || name === 'bunx' ? 1 : 2)
       while (rest[0]?.startsWith('-')) rest = rest.slice(1)
+    } else if ((name === 'docker' || name === 'docker-compose' || name === 'podman') && dockerInner(rest)?.length) {
+      rest = dockerInner(rest)
+    } else if (name === 'xargs') {
+      rest = skipFlags(rest.slice(1), XARGS_VALUE_FLAG)
+    } else if ((name === 'rbenv' || name === 'direnv') && rest[1] === 'exec') {
+      rest = rest.slice(name === 'rbenv' ? 2 : 3)
+    } else if (SHELLS.has(name) && /\//.test(rest[1] ?? '') && !rest[1].startsWith('-')) {
+      rest = rest.slice(1)
     } else if (name === 'ruby' || name === 'php') {
       const script = rest.findIndex((t, i) => i > 0 && /(?:^|\/)(?:rails|rake|rspec|artisan|phpunit|paratest|pest)$/.test(t))
       if (script < 1 || rest.slice(1, script).some(t => /\.(?:rb|php)$/.test(t))) return { rest, timeout }
@@ -237,16 +265,29 @@ function classify(tokens) {
 
   if (args.some(a => INFO_FLAGS.has(a))) return null
   if (DIRECT_TEST.has(name)) return test
+  if (DIRECT_LINT.has(name)) return isTargeted(tokens) || args.some(a => a.startsWith('$')) ? null : { kind: 'lint', limit: DEFAULT_LIMIT }
   if (name === 'linters') return { kind: 'lint', limit: DEFAULT_LIMIT }
   if (name === 'rails' || name === 'artisan') return /^test(?::|$)/.test(first ?? '') ? test : null
   if (name === 'rake') return args.some(a => /^(?:test|spec)(?::|$)/.test(a)) ? test : null
-  if (/^python\d?(?:\.\d+)?$/.test(name)) return args[0] === '-m' && /^(?:pytest|unittest)$/.test(args[1] ?? '') ? test : null
+  if (/^python\d?(?:\.\d+)?$/.test(name)) return args[0] === '-m' && /^(?:pytest|unittest|coverage)$/.test(args[1] ?? '') ? test : null
+  if (name === 'coverage') return first === 'run' ? test : null
+  if (name === 'cargo') return CARGO.has(first) ? build : null
+  if (name === 'mvn' || name === 'mvnw') return args.some(a => MAVEN.has(a)) ? build : null
+  if (name === 'make' || name === 'gmake') return args.some(a => PACKAGE_SCRIPT.test(a) || a === 'spec') ? build : null
+  if (name === 'cmake') return args.includes('--build') ? build : null
+  if (name === 'mix') return first === 'test' ? test : null
+  if (name === 'tsc') return { kind: 'build', limit: DEFAULT_LIMIT }
+  if (name === 'next' || name === 'vite') return first === 'build' ? build : null
+  if (name === 'docker' || name === 'podman' || name === 'docker-compose') return args.slice(0, 2).includes('build') ? build : null
+  if (/\//.test(tokens[0]) && PROJECT_SCRIPT.test(name)) return { kind: 'test', limit: BUILD_LIMIT }
   if (name === 'node') return args.includes('--test') ? test : null
-  if (name === 'go' || name === 'dotnet') return first === 'test' ? test : null
+  if (name === 'go') return first === 'test' ? test : null
+  if (name === 'dotnet') return first === 'test' || first === 'build' ? build : null
   if (name === 'playwright') return first === 'test' ? test : null
   if (SCRIPT_RUNNERS.has(name)) {
     const script = first === 'run' ? args[args.indexOf('run') + 1] : first
-    return /^(?:test|t)$|^test[:_-]/.test(script ?? '') || (name === 'yarn' && DIRECT_TEST.has(script)) ? test : null
+    if (/^build/.test(script ?? '') && PACKAGE_SCRIPT.test(script)) return build
+    return PACKAGE_SCRIPT.test(script ?? '') || (name === 'yarn' && DIRECT_TEST.has(script)) ? test : null
   }
   if (name === 'swift') return first === 'test' || first === 'build' ? build : null
   if (name === 'xcodebuild') return args.some(a => XCODE_ACTIONS.has(a)) ? build : null

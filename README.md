@@ -1097,10 +1097,16 @@ The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, 
 
 ### Run guard hook
 
-A `PreToolUse` hook on `Bash` (`hooks/run-guard.js`, needs `node`) keeps test, lint and build runs from hanging or losing their output. It recognizes Rails, RSpec, PHPUnit, Pest, pytest, Jest, Vitest, Playwright, npm/pnpm/yarn/bun and Node tests, Go, .NET, Swift, `xcodebuild`, Gradle and `linters`, and denies the command when the run:
+A `PreToolUse` hook on `Bash` (`hooks/run-guard.js`, needs `node`) keeps test, lint and build runs from hanging or losing their output. It applies to every skill and session, and recognizes:
+
+* Tests: Rails, RSpec, PHPUnit, Pest, Behat, pytest, unittest, coverage, tox, Jest, Vitest, Playwright, npm/pnpm/yarn/bun and Node tests, Go, .NET, Swift, Cargo, Maven, CTest, Mix, `make test`, and project scripts such as `bin/ci` or `./script/test.sh`
+* Linters: `linters`, and RuboCop, ESLint, Ruff, SwiftLint, golangci-lint, Semgrep, Trivy, Brakeman, PHPStan and similar, unless they are given named files
+* Builds: `xcodebuild`, Gradle, Swift, Cargo, Maven, CMake, `tsc`, `npm run build`, `next build`, `vite build` and `docker build`
+
+It also looks inside `docker compose exec`, `docker run`, `xargs`, `bash -c` and version managers. Database queries, deployments, cloud CLIs and the Xcode MCP tools are not covered. It denies the command when the run:
 
 * Is piped into something that stops reading early (`head`, `grep -m`, `grep -q`, `sed q`, `awk exit`), which leaves a parallel run waiting forever
-* Has no hard limit (`timeout -k 10 300 ...`), or one over 300 seconds (900 for Gradle, `xcodebuild` and `swift`). Claude Code's own timeout only moves a command to the background
+* Has no hard limit (`timeout -k 10 300 ...`), or one over 300 seconds (900 for builds and project scripts). Claude Code's own timeout only moves a command to the background
 * Repeats the same full suite with nothing changed in between
 
 The denial gives the form to use, which saves the output to a file. The limit is not required when neither `timeout` nor `gtimeout` is installed (`brew install coreutils`). `CO_DEV_RUN_GUARD_MAX` sets another maximum in seconds, and `CO_DEV_RUN_GUARD=off` disables the hook. Commands the parser cannot read are allowed.
