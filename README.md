@@ -89,8 +89,7 @@ needed if you use the skills that call them.
 | `jq`                                    | **Required** | JSON parsing in `code-review-deep`, `review-readme`, and the GitHub, Jira, and Loco skills                                                                                                                                                                                             |
 | `direnv` (plus PowerShell 7 on Windows) | **Required** | Loading each repo's credentials (`GITHUB_TOKEN`, `JIRA_*`, database and cloud variables) from its `.envrc` — see [Multi-Account Setups (direnv)](#multi-account-setups-direnv)                                                                                                         |
 | `github-mcp-server` and/or `gh`         | Optional     | GitHub skills: `create-pr`, `create-issue`, `work-issue`, `verify-resolved-issues`, `weekly-dev-report`, `code-review-deep`. The MCP is preferred and `gh` is the fallback — either one is enough. Without the MCP binary, the bundled `github` server just shows as failed to connect |
-| Google Chrome                           | Optional     | The bundled `chrome-devtools` MCP, used by `review-seo` and `review-design` for rendered-page checks                                                                                                                                                                                   |
-| Playwright Chromium                     | Optional     | The bundled `playwright` MCP, for ad-hoc browser automation — no skill requires it                                                                                                                                                                                                     |
+| Google Chrome                           | Optional     | The bundled `chrome-devtools` MCP, used by `review-seo` and `review-design` for rendered-page checks, and the bundled `playwright` MCP, for ad-hoc browser automation                                                                                                                  |
 | Playwright WebKit                       | Optional     | The bundled `playwright-webkit` MCP, for driving Safari's engine (WebKit) — no skill requires it                                                                                                                                                                                       |
 | Service CLIs                            | Optional     | The matching skill — see the **Setup** column in the [Skills](#skills) table                                                                                                                                                                                                           |
 | Database CLIs                           | Optional     | `query-db` and `analyze-db`, for the engines you point them at                                                                                                                                                                                                                         |
@@ -134,8 +133,7 @@ brew install gh
 Browsers:
 
 ```bash
-brew install --cask google-chrome # chrome-devtools MCP (review-seo, review-design)
-npx playwright install chromium # playwright MCP
+brew install --cask google-chrome # chrome-devtools MCP (review-seo, review-design) and playwright MCP
 npx @playwright/mcp install-browser webkit # playwright-webkit MCP (Safari engine)
 ```
 
@@ -238,8 +236,8 @@ claude plugin install co-dev@cloud-officer
 
 * GitHub skills: [`github-mcp-server`](https://github.com/github/github-mcp-server/releases) (verified against v1.12.2)
   and/or [`gh`](https://github.com/cli/cli/blob/trunk/docs/install_linux.md).
-* Browsers: Google Chrome for the `chrome-devtools` MCP; `npx playwright install --with-deps chromium` for the
-  `playwright` MCP; `npx @playwright/mcp install-browser --with-deps webkit` for the `playwright-webkit` MCP.
+* Browsers: Google Chrome for the `chrome-devtools` and `playwright` MCPs;
+  `npx @playwright/mcp install-browser --with-deps webkit` for the `playwright-webkit` MCP.
 * Service CLIs: each tool ships its own Linux installer — see official docs for `aws`, `gcloud`, `heroku`, `newrelic`,
   `jira-cli`. App Store Connect is macOS-only.
 * Database CLIs: `sudo apt install -y postgresql-client default-mysql-client redis-tools sqlite3`, plus
@@ -295,8 +293,7 @@ scoop install gh
 Browsers:
 
 ```powershell
-winget install --id Google.Chrome -e # chrome-devtools MCP (review-seo, review-design)
-npx playwright install chromium # playwright MCP
+winget install --id Google.Chrome -e # chrome-devtools MCP (review-seo, review-design) and playwright MCP
 npx @playwright/mcp install-browser webkit # playwright-webkit MCP (Safari engine)
 ```
 
