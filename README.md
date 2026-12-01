@@ -195,10 +195,13 @@ npm i -g yaml-language-server
 npm i -g intelephense
 
 # Kotlin (covers .kt/.kts) — JetBrains' official LSP, bundles its own Java runtime
-# Use this tap formula, not the `kotlin-lsp` cask: the cask's intellij-server is not notarized, so macOS blocks it
-# ("Apple could not verify…") and "Move to Trash" deletes it. If you already use the cask, clear the quarantine flag:
-#   xattr -dr com.apple.quarantine "$(brew --prefix)/Caskroom/kotlin-lsp"
-brew install JetBrains/utils/kotlin-lsp
+# Use this tap formula, not the `kotlin-lsp` cask: macOS blocks the cask's quarantined intellij-server ("Apple could
+# not verify…") and "Move to Trash" deletes it. Clearing the flag with xattr only lasts until the next cask upgrade.
+# If you already use the cask, remove it and its cached download first (the formula reuses that quarantined file):
+#   brew uninstall --cask kotlin-lsp
+#   brew tap JetBrains/utils && rm -f "$(brew --cache --formula JetBrains/utils/kotlin-lsp)"
+# Then keep --formula: a bare `brew install kotlin-lsp` picks the cask.
+brew install --formula JetBrains/utils/kotlin-lsp
 
 # Java (covers .java) — pulls in openjdk
 brew install jdtls
