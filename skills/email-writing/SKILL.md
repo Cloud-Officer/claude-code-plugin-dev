@@ -32,7 +32,7 @@ Write a fragment, not a page: no `<html>`, `<head>`, `<body>`, `<style>`, classe
 | `<ol><li>` | Steps or ranked items |
 | `<strong>` | At most a few key words; never whole sentences |
 | `<a href="...">` | Links, with descriptive text instead of a bare URL where it reads better |
-| `<br>` | Only inside a sign-off block (`Thanks,<br>Alex`) |
+| `<br>` | Only inside a postal address or similar block of short lines, never in the sign-off |
 | `<code>` | A command, flag, path or other literal the reader must type exactly (`<code>ruby audit.rb --config macos.yaml</code>`); `<pre>` for a multi-line block. Text inside is exempt from the dash and Markdown rules, so never put prose in it |
 | `<table>` | Real tabular data only, styled inline: `<table style="border-collapse:collapse">` with `<td style="border:1px solid #ccc;padding:4px 8px">`; header cells in `<th>` |
 
@@ -53,10 +53,10 @@ Write a fragment, not a page: no `<html>`, `<head>`, `<body>`, `<style>`, classe
 ## Writing
 
 - **Subject**: short and specific, sentence case, no dashes, no trailing period ("Release 2.4 status for week 47").
-- **Greeting**: `Hi <first name>,` on its own `<p>`, unless the user writes differently.
+- **Greeting**: on its own `<p>`. `Hi <first name>,` in English, `Bonjour <first name>,` in French, never "Salut", even when the thread uses it. For several people, say the greeting once and separate the names with commas (`Hi Anna, Tom,` or `Bonjour Marie, Luc,`); never repeat "Hi" or "Bonjour" before each name.
 - **First paragraph** states the point or the ask. Context follows.
 - **Paragraphs** of one to three sentences. A list only for three or more parallel items; two items read better as a sentence.
-- **Sign-off**: match the user's usual one when the thread shows it, otherwise "Thanks," and the user's first name. Never invent a title, phone number or signature block.
+- **Sign-off**: always "Thanks," in English or "Merci," in French, even when the thread uses another one, then a blank line, then the user's first name: two paragraphs (`<p>Thanks,</p><p>Alex</p>`). Never invent a title, phone number or signature block.
 - **Tone**: plain and direct; no filler openers ("I hope this email finds you well") unless the user asks for that register.
 - **Replies** keep the thread's subject and quote handling to the tool (pass the thread or message id); do not paste the old thread into the body.
 
@@ -84,7 +84,8 @@ Subject: `Release 2.4 status for week 47`
 <li>Confirm the November 30 cut-off for 2.5</li>
 <li>Pick a reviewer for the billing changes</li>
 </ul>
-<p>Thanks,<br>Alex</p>
+<p>Thanks,</p>
+<p>Alex</p>
 ```
 
 ## Turning the guard off
