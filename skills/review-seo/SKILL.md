@@ -6,7 +6,7 @@ allowed-tools: Bash(curl:*), Bash(gh:*), Bash(git:*), Bash(awk:*), Bash(basename
 
 # Review SEO & GEO
 
-Audit a web project for **SEO** (traditional search-engine optimization), **GEO/AEO** (generative-engine / AI answer-engine optimization — being found and cited by ChatGPT, Perplexity, Google AI Overviews, Claude, and similar), and **front-end web quality** — the remaining Lighthouse pillars beyond SEO: **performance, Core Web Vitals, and accessibility** (Phase 7), audited via the bundled `chrome-devtools` MCP. Produce `docs/seo-audit.md` with evidence-backed findings and, on approval, apply the fixes.
+Audit a web project for **SEO** (traditional search-engine optimization), **GEO/AEO** (generative-engine / AI answer-engine optimization — being found and cited by ChatGPT, Perplexity, Google AI Overviews, Claude, and similar), and **front-end web quality** — the pillars beyond SEO: **performance, Core Web Vitals, and accessibility** (Phase 7), audited via the bundled `chrome-devtools` MCP. Produce `docs/seo-audit.md` with evidence-backed findings and, on approval, apply the fixes.
 
 Works against a **codebase**, a **live URL** (usually production), or **both** — the user chooses in Phase 1.
 
@@ -49,7 +49,7 @@ Prefer MCP tools when available; fall back on errors. Never let one tool failure
 | Raw headers / status / redirects | `curl -sSIL` | n/a |
 | Read source file | `Read` / `cat` | `mcp__github__get_file_contents` |
 | Verify a current standard | `WebSearch` | `mcp__fetch__fetch` |
-| Core Web Vitals / Lighthouse / a11y | `mcp__chrome-devtools__*` (bundled: `lighthouse_audit`, perf traces, a11y snapshot) | note as not-run + recommend Lighthouse in Chrome DevTools |
+| Core Web Vitals / Lighthouse / a11y | `mcp__chrome-devtools__*` (bundled: `lighthouse_audit` for accessibility, best practices and SEO; performance traces for CWV; a11y snapshot) | note as not-run + recommend Lighthouse in Chrome DevTools |
 | Consent-banner account state (7.5) | `mcp__cookieyes__*` read-only tools (optional remote MCP) | skip the account checks; the rendered checks still run |
 
 ## Phase 2: Exemption Check
@@ -206,9 +206,9 @@ Audit steps:
 
 ## Phase 7: Performance, Core Web Vitals, Accessibility & Best Practices
 
-Beyond SEO, audit the remaining **Lighthouse web-quality pillars** using the **bundled `chrome-devtools` MCP** (`co-dev` ships it — no separate install; the tools are `mcp__chrome-devtools__*`, or `mcp__plugin_co-dev_chrome-devtools__*` when loaded through this plugin). Run against the live URL; in **codebase-only** mode do the static checks below and mark the live-metric parts **N/A**.
+Beyond SEO, audit the remaining **web-quality pillars** using the **bundled `chrome-devtools` MCP** (`co-dev` ships it — no separate install; the tools are `mcp__chrome-devtools__*`, or `mcp__plugin_co-dev_chrome-devtools__*` when loaded through this plugin). Run against the live URL; in **codebase-only** mode do the static checks below and mark the live-metric parts **N/A**.
 
-Engine: `mcp__chrome-devtools__lighthouse_audit` for the category scores (Performance, Accessibility, Best Practices, SEO), plus `performance_start_trace` / `performance_analyze_insight` for CWV detail and `take_snapshot` for the accessibility tree. Prefer **field data** (CrUX / Search Console real-user data) over lab data for ranking-relevant CWV. Record the four Lighthouse category scores (0–100) and back each issue with evidence.
+Engine: `mcp__chrome-devtools__lighthouse_audit` for the category scores (Accessibility, Best Practices, SEO), and `take_snapshot` for the accessibility tree. `lighthouse_audit` excludes performance: take performance and CWV from `performance_start_trace` and `performance_analyze_insight`, and never report a Lighthouse Performance score. The bundled server runs with `--no-performance-crux`, so traces hold lab data only. Prefer **field data** (CrUX / Search Console real-user data) for ranking-relevant CWV when the user supplies it or it can be fetched; otherwise report the lab values, label them as lab data, and mark field data **not available**. Record the three Lighthouse category scores (0–100) and back each issue with evidence.
 
 ### 7.1 Core Web Vitals (2026 thresholds)
 
@@ -308,7 +308,7 @@ Write `docs/seo-audit.md` (`mkdir -p docs` first). Structure:
 
 ## Performance, CWV & Accessibility
 
-[Lighthouse category scores (Performance / Accessibility / Best Practices / SEO), Core Web Vitals (LCP / INP / CLS), and per-pillar findings — or "not run" + recommendation]
+[Lighthouse category scores (Accessibility / Best Practices / SEO), Core Web Vitals (LCP / INP / CLS) labelled field or lab, trace insights, and per-pillar findings — or "not run" + recommendation]
 
 ## Findings
 
@@ -364,7 +364,7 @@ If any files changed, run `/co-dev:run-linters` and fix any errors (including ma
 - [ ] GEO: E-E-A-T (author/bio/dates/references) + quantified freshness (quarterly/`dateModified`) + cross-web authority (advisory) checked
 - [ ] GEO: cloaking ruled out; no fabricated E-E-A-T
 - [ ] GEO: extractability + SSR/crawlability checked
-- [ ] Performance: field data (CrUX/Search Console) preferred; INP checked specifically
+- [ ] Performance: measured from traces, not Lighthouse; field data (CrUX/Search Console) preferred when available; INP checked specifically
 - [ ] Headings, alt text, link text, orphans, broken links checked
 - [ ] Web quality via bundled chrome-devtools MCP: performance, CWV (LCP·INP·CLS), accessibility (WCAG), best-practices audited — or marked not-run
 - [ ] Consent banner (7.5): rendered pre-consent checks run when a CookieYes script is present; account checks run or marked not-run; no CookieYes write tool called
@@ -377,7 +377,7 @@ If any files changed, run `/co-dev:run-linters` and fix any errors (including ma
 1. **Never fabricate.** Meta descriptions, titles, and schema must come from real page content — never invent claims.
 2. **Confirm the environment** before hitting a live URL; production is the usual target but say so.
 3. **Reconcile in "both" mode** — a tag present in source but absent in served HTML is a real finding (build/render drift).
-4. **Audit web quality via the bundled `chrome-devtools` MCP** — run `lighthouse_audit` + performance traces + the a11y snapshot for performance / CWV / accessibility / best-practices (Phase 7); mark not-run rather than guessing numbers.
+4. **Audit web quality via the bundled `chrome-devtools` MCP** — run performance traces for performance / CWV, and `lighthouse_audit` + the a11y snapshot for accessibility / best-practices (Phase 7); mark not-run rather than guessing numbers.
 5. **Fix at the source** — layout/partials over per-page copies; a sitemap generator over a hand-maintained file when the stack supports it.
 6. **Never change the consent banner** — only the read-only `mcp__cookieyes__*` tools are allowed; banner or scan changes go in the report as fixes for the user.
 7. **Respect deliberate choices** — an intentional `noindex` (staging, thin pages) or a deliberate AI-crawler block is a decision to confirm, not auto-"fix".
