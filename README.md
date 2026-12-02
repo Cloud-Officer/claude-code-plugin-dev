@@ -27,7 +27,7 @@ Claude Code plugin for development workflow automation.
 ## Introduction
 
 `claude-code-plugin-dev` is the source repository for **`co-dev`**, a Claude Code plugin that automates day-to-day
-development workflows. It bundles 41 skills — issue tracking, PR creation, deep code review, test generation, linting,
+development workflows. It bundles 42 skills — issue tracking, PR creation, deep code review, test generation, linting,
 documentation reviews, cloud cost audits, cloud, email-marketing, SMS and voice, Xcode and app-store operations, and reporting — plus a read-only research subagent, 13 language servers and 15 MCP servers
 that Claude Code loads automatically once the plugin is installed.
 
@@ -653,6 +653,7 @@ These official plugins from the `claude-plugins-official` marketplace pair well 
 > app-development skills additionally need the Slack CLI:
 > `curl -fsSL https://downloads.slack-edge.com/slack-cli/install.sh | bash` (macOS) or
 > `irm https://downloads.slack-edge.com/slack-cli/install-windows.ps1 | iex` (Windows), then `slack login`.
+> Messages Claude sends through it follow the `slack-writing` skill, enforced by the Slack guard hook.
 >
 > **One Slack workspace per machine.** The plugin registers the server under the fixed name `slack`, and
 > that name owns exactly one OAuth grant (see [Naming caveat for multi-tenant setups](#configure-remote-mcps-optional)) — per-folder
@@ -958,6 +959,7 @@ vars, one-time auth commands, or remote MCP additions. Skills with no setup work
 | `review-user-guide`      | Review or create docs/user-guide.md with user documentation                                                             | None — uses bundled `fetch` + `context7` MCPs                                                                                                                                                                                                                                                                                             |
 | `run-linters`            | Run linters and fix any issues found                                                                                    | None — runs project linters already configured in the repo                                                                                                                                                                                                                                                                                |
 | `sendgrid`               | Manage Twilio SendGrid — sends, contacts, templates, suppressions, stats, account, senders, webhooks (read/write)       | Env: `SENDGRID_API_KEY` (Settings → API Keys), optional `SENDGRID_REGION=eu`, `SENDGRID_ON_BEHALF_OF` (subuser), `SENDGRID_VALIDATION_API_KEY`. Calls the v3 REST API with `curl` + `jq` — no MCP. Asks before every write, and before deletes and sends shows the exact target                                                           |
+| `slack-writing`          | House style for every Slack message: chat-like, no greeting or sign-off, Slack formatting                               | None. Applies to any Slack MCP (the `slack` plugin, the claude.ai Slack connector); the Slack guard hook enforces it                                                                                                                                                                                                                      |
 | `sprint-quick-wins`      | Find not-started team issues (Jira sprint + GitHub), rate how easy each is, fix approved ones in parallel               | GitHub: `gh auth login` *(or)* `GITHUB_TOKEN`. Jira: `JIRA_URL`/`JIRA_EMAIL`/`JIRA_API_TOKEN` and a `jira` CLI config with `project:` and `board:` (`JIRA_CONFIG_FILE` wins). Run from the project top folder                                                                                                                             |
 | `sprint-summary`         | Summarize sprint items grouped by repo in ~3-day blocks                                                                 | atlassian remote MCP *(or)* `jira init`                                                                                                                                                                                                                                                                                                   |
 | `testrail`               | Manage TestRail — cases, suites, runs, plans, results, milestones, attachments, reports, users (read/write)             | Env: `TESTRAIL_URL`, `TESTRAIL_USER`, `TESTRAIL_API_KEY` (My Settings → API Keys; API enabled in Site Settings), optional `TESTRAIL_PROJECT_ID`. Calls API v2 with `curl` + `jq` — no MCP. Asks before every write, previews deletes with `soft=1`, and shows the exact target before deletes and closes                                  |
@@ -1126,6 +1128,10 @@ Gradle, Xcode and Swift projects get 1.5 times as long. Time waiting for you is 
 ### Email guard hook
 
 A `PreToolUse` hook on mail MCP tools (`hooks/email-guard.js`, needs `node`) checks every draft, send, reply or forward call from a tool whose name contains `mail` or `outlook` (for example the Google Workspace MCP's `draft_gmail_message` and `send_gmail_message`, or an Outlook / Microsoft 365 MCP). It denies the call when the subject or body contains an em dash, an en dash or `--` outside `<code>` or `<pre>` (so a command such as `ruby audit.rb --config macos.yaml` can be written exactly), when the body contains Markdown (`-` bullets, `#` headings, `**bold**`, `[text](url)` links, backticks, pipe tables), or when the body format is plain text instead of HTML. The denial tells Claude what to fix, and the `email-writing` skill has the full house style. Because a draft is stored on the mail server, an HTML body with real `<ul><li>` lists looks native in macOS Mail, Mimestream, Outlook and Gmail alike; no client detection is needed. Set `CO_DEV_EMAIL_GUARD=off` to disable it for a session. Email sent through a CLI such as `gmail` is not checked.
+
+### Slack guard hook
+
+A `PreToolUse` hook on Slack MCP tools (`hooks/slack-guard.js`, needs `node`) checks every send, schedule, draft, post or reply call from a tool whose name contains `slack` (for example the `slack` plugin's `slack_send_message` and `slack_schedule_message`, or the claude.ai Slack connector). It denies the call when the message opens with a greeting to a person (`Hi Yves,`, `Bonjour Marie,`, a lone `Hello`), ends with a sign-off and a name (`Thanks,` then `Yves`, or `Cheers, Yves`), or contains Markdown Slack does not render (`**bold**`, `#` headings, pipe tables, `[text](url)` links). A greeting to the whole channel (`Hi team,`, `Bonjour à tous,`, `<!channel>`) and a plain `Thanks!` are allowed, and text inside backticks or code blocks is not checked. Canvases take standard Markdown and are not checked. The denial tells Claude what to fix, and the `slack-writing` skill has the full house style. Set `CO_DEV_SLACK_GUARD=off` to disable it for a session.
 
 ### Local Development
 
