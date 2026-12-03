@@ -1,4 +1,4 @@
-# Edit at https://www.toptal.com/developers/gitignore?templates=eclipse,emacs,jetbrains,linux,macos,netbeans,node,nova,powershell,sublimetext,vim,visualstudiocode,webstorm,windows
+# Edit at https://www.toptal.com/developers/gitignore?templates=eclipse,emacs,jetbrains,linux,macos,netbeans,node,nova,powershell,react,sublimetext,vim,visualstudiocode,webstorm,windows
 
 ### Eclipse ###
 .metadata
@@ -433,6 +433,19 @@ dist
 # Exclude .NET assemblies from source
 *.dll
 
+### react ###
+.DS_*
+**/*.backup.*
+**/*.back.*
+
+node_modules
+
+*.sublime*
+
+psd
+thumb
+sketch
+
 ### SublimeText ###
 # Cache files for Sublime Text
 *.tmlanguage.cache
@@ -605,7 +618,7 @@ $RECYCLE.BIN/
 # Windows shortcuts
 *.lnk
 
-# End of https://www.toptal.com/developers/gitignore/api/eclipse,emacs,jetbrains,linux,macos,netbeans,node,nova,powershell,sublimetext,vim,visualstudiocode,webstorm,windows
+# End of https://www.toptal.com/developers/gitignore/api/eclipse,emacs,jetbrains,linux,macos,netbeans,node,nova,powershell,react,sublimetext,vim,visualstudiocode,webstorm,windows
 
 # BEGIN Managed patterns
 
@@ -662,7 +675,6 @@ id_rsa
 *.ppk
 
 # END Managed patterns
-
 
 # Claude Code hooks-module API declarations, written by Claude Code
 .claude-plugin/types/
