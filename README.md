@@ -21,6 +21,7 @@ Claude Code plugin for development workflow automation.
   * [Language Servers (LSPs)](#language-servers-lsps)
   * [Workspace context hook](#workspace-context-hook)
   * [direnv reload hook](#direnv-reload-hook)
+  * [Mods](#mods)
   * [Local Development](#local-development)
 * [Contributing](#contributing)
 
@@ -72,6 +73,7 @@ install works across multiple accounts and tenants.
 * App Store Connect management (builds, TestFlight, reviews, IAPs, Xcode Cloud)
 * Google Play Store review management and analytics
 * Google Workspace integration (Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, Contacts, Chat) via optional [`workspace-mcp`](#google-workspace-mcp-optional) setup
+* Interface [mods](#mods): clickable ticket links, a live pane for parallel runs, the `work-issue` time budget on the status line, and severity reports drawn as cards
 
 ## Installation
 
@@ -1133,6 +1135,17 @@ A `PreToolUse` hook on mail MCP tools (`hooks/email-guard.js`, needs `node`) che
 
 A `PreToolUse` hook on Slack MCP tools (`hooks/slack-guard.js`, needs `node`) checks every send, schedule, draft, post or reply call from a tool whose name contains `slack` (for example the `slack` plugin's `slack_send_message` and `slack_schedule_message`, or the claude.ai Slack connector). It denies the call when the message opens with a greeting to a person (`Hi Yves,`, `Bonjour Marie,`, a lone `Hello`), ends with a sign-off and a name (`Thanks,` then `Yves`, or `Cheers, Yves`), or contains Markdown Slack does not render (`**bold**`, `#` headings, pipe tables, `[text](url)` links). A greeting to the whole channel (`Hi team,`, `Bonjour à tous,`, `<!channel>`) and a plain `Thanks!` are allowed, and text inside backticks or code blocks is not checked. Canvases take standard Markdown and are not checked. The denial tells Claude what to fix, and the `slack-writing` skill has the full house style. Set `CO_DEV_SLACK_GUARD=off` to disable it for a session.
 
+### Mods
+
+`hooks/hooks.json` also names a Claude Code hooks module, `hooks/mods/register.tsx`, which changes only what the interface draws. It never changes what a skill computes, what the model reads or whether a tool call runs:
+
+* **Ticket links.** In Claude's replies, `#123` and `owner/repo#123` (same GitHub owner as the session's `origin` remote) link to the GitHub issue, Jira keys such as `DEV-1234` link to `$JIRA_URL/browse/DEV-1234`, and bare GitHub pull request and issue URLs are shortened to `owner/repo#123`. Nothing is linked to any other host: without a `github.com` remote or an `https` `JIRA_URL` the references stay plain text. Code spans, code blocks, existing links and look-alikes such as `ISO-27001`, `UTF-8` or `SHA-256` are left alone.
+* **Parallel runs pane.** When `work-issue` (several issues), `sprint-quick-wins` or `code-review-deep` starts its workflow, a `Parallel runs` pane opens (unasked only on a terminal of 144 columns or more) with each agent's issue, its current step and, once opened, its pull request. `/co-dev-runs` opens the pane, and prints the same list as text when no pane can be placed.
+* **Work budget status line.** While a `work-issue` run is timed by the [work budget hook](#work-budget-hook), the status line under the prompt shows the time spent against the budget, for example `work-issue: 12 / 40 min (small change, 3 edits)`, or the slowest agent of a batch. It reads the hook's own state, so the hook's messages to Claude stay the source of truth.
+* **Report cards.** A reply holding a severity table (the `triage-monitoring` findings table, the `review-aws-cost` summary) is drawn inside a card headed with the counts, for example `Report · 3 findings: 1 Critical · 2 High`. On a terminal narrower than 60 columns it stays plain text.
+
+Without mods (an older Claude Code, `claude -p`, the SDK, or mods turned off) every skill prints the same text as before, so nothing depends on them.
+
 ### Local Development
 
 ```bash
@@ -1146,6 +1159,8 @@ node scripts/check-workflow-syntax.js
 node scripts/check-repo-consistency.js
 npm test
 ```
+
+The mods have two more checks. `claude plugin validate .` reads the hooks module the way Claude Code loads it, and `claude plugin test .` runs `hooks/mods/*.test.tsx` against Claude Code's own test kit. `tsc -p .` type-checks the module once Claude Code has written its API declarations to `.claude-plugin/types/` (an interactive `claude --plugin-dir .` session writes them; the folder is not committed).
 
 ## Contributing
 

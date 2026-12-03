@@ -663,3 +663,6 @@ id_rsa
 
 # END Managed patterns
 
+
+# Claude Code hooks-module API declarations, written by Claude Code
+.claude-plugin/types/

@@ -1,5 +1,6 @@
 {
-  "description": "Block git worktrees created outside the repository, block test, lint and build runs that can hang, warn when a work-issue run takes too long for its size, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, give each session a map of the workspace and its organization's context, and reload direnv after every cd so commands use the right folder's credentials",
+  "description": "Block git worktrees created outside the repository, block test, lint and build runs that can hang, warn when a work-issue run takes too long for its size, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, give each session a map of the workspace and its organization's context, reload direnv after every cd so commands use the right folder's credentials, and, through the mods module, link ticket references, show parallel runs in a pane, keep the work-issue time budget on the status line and draw severity reports as cards",
+  "modules": ["./mods/register.tsx"],
   "hooks": {
     "PreToolUse": [
       {
