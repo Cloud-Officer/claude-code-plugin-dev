@@ -128,6 +128,12 @@ SQL
 
 **6. Close what you opened.** Tunnels this skill started stay up for follow-up queries in the conversation; list them in the final answer. When the user is done or asks to close them, run `"${CLAUDE_PLUGIN_ROOT}/skills/query-db/scripts/db-tunnel.sh" close-all` (or `close <engine> <env>` for one). It closes only tunnels the script started and never one that was already open before; a `NOT-OURS: …` line means the recorded process was no longer that tunnel (stale after a reboot or crash), so nothing was killed and the record was removed.
 
+## Tenant Databases
+
+Some projects run one codebase for several tenants, each in its own database with the same schema on the same server (UGM: `pnp_api`, `pawpatrol`, `ramadan`). `DB_TENANTS` declares them as space-separated `<tenant>=<database>` entries; a bare `<tenant>` means the database has the tenant's name, e.g. `pnp=pnp_api pawpatrol ramadan`. Tenant and database names must match `^[A-Za-z0-9_]+$`; refuse any other value. `DB_TENANTS` holds no secret and may be read with `printenv DB_TENANTS`. When it is unset, skip this section.
+
+When the user names a tenant (`on pawpatrol`, `for ramadan in prod`) or a caller passes one, use that tenant's database in place of the default database name and keep everything else, including the environment and its tunnel: for MySQL replace `${MYSQL_DB_<ENV>:-$MYSQL_DB}` with the database name, for PostgreSQL set `PGDATABASE` to it, for MongoDB run the query against `db.getSiblingDB('<database>')`. A tenant not in `DB_TENANTS` is refused, never guessed. With no tenant named, use the default database as before. Prefix every result with the tenant after the environment, e.g. `[prod/pawpatrol]`. Never join or union across tenant databases in one query: run one query per tenant and combine the results yourself. A tenant whose database does not exist in the chosen environment (MySQL `Unknown database`, error 1049) is reported as *not provisioned in `<env>`*, not as a connection failure.
+
 ## Running on Windows (PowerShell)
 
 Claude Code on Windows runs commands in PowerShell when its PowerShell tool is enabled, so whenever a command from this file runs on Windows, run it in the PowerShell tool with these equivalents. They need PowerShell 7 (`pwsh`): Windows PowerShell 5.1 has no `??`, so on 5.1 tell the user to install PowerShell 7 and stop. Every rule around a command — validation, never printing a secret, the universal quoting rule — is unchanged:
