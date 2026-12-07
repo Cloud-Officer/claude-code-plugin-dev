@@ -218,6 +218,9 @@ test('review-pr skill gives ticket-based verdicts without evidence tables', () =
   assert.match(text, /`Can't confirm`/)
   assert.match(text, /never `Yes`/)
   assert.match(text, /Never show a standard's clause or control number/)
+  assert.match(text, /## Step 8 — Offer to fix/)
+  assert.match(text, /A dropped finding is gone/)
+  assert.doesNotMatch(text, /review points left out; ask if you want them/)
   assert.doesNotMatch(text, /A\.\d+\.\d+|\[ISO27001|--audit|\| Check \| 27001/)
 })
 
