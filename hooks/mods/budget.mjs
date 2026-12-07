@@ -1,6 +1,7 @@
 const MIN = 60 * 1000
 const STATE_TTL_MS = 12 * 60 * 60 * 1000
 const MOBILE_FACTOR = 1.5
+const PROOF_ALLOWANCE = 10 * MIN
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 
 export const BUDGETS = [
@@ -13,8 +14,9 @@ export function budgetFor(state) {
   const size = Math.max(state.edits ?? 0, state.changed ?? 0)
   const row = BUDGETS.find(b => size <= b.maxEdits)
   const factor = state.mobile ? MOBILE_FACTOR : 1
+  const extra = state.proof ? PROOF_ALLOWANCE : 0
 
-  return { name: row.name, warn: row.warn * factor, stop: row.stop * factor }
+  return { name: row.name, warn: row.warn * factor + extra, stop: row.stop * factor + extra }
 }
 
 export function stateDir(env) {

@@ -17,6 +17,8 @@ const BUDGETS = [
   { name: 'large', maxEdits: Infinity, warn: 40 * MIN, stop: 60 * MIN },
 ]
 const MOBILE_FACTOR = 1.5
+const PROOF_ALLOWANCE = 10 * MIN
+const PROOF_SCRIPT = /work-issue\/scripts\/proof\.js\b/
 const VERIFY_FLOOR_MS = 5 * MIN
 const VERIFY_RATIO = 3
 const MAX_FAILURES = 3
@@ -126,7 +128,8 @@ function budgetFor(state) {
   const size = Math.max(state.edits, state.changed ?? 0)
   const row = BUDGETS.find(b => size <= b.maxEdits)
   const factor = state.mobile ? MOBILE_FACTOR : 1
-  return { name: row.name, warn: row.warn * factor, stop: row.stop * factor }
+  const extra = state.proof ? PROOF_ALLOWANCE : 0
+  return { name: row.name, warn: row.warn * factor + extra, stop: row.stop * factor + extra }
 }
 
 function outputText(input) {
@@ -267,6 +270,7 @@ function decide(input, deps = defaults()) {
     return null
   }
   if (event === 'PostToolUse' && EDIT_TOOLS.has(input.tool_name)) state.edits++
+  if (input.tool_name === 'Bash' && PROOF_SCRIPT.test(String(input.tool_input?.command ?? ''))) state.proof = true
 
   const messages = [...(input.tool_name === 'Bash' ? recordRun(input, state, deps) : []), ...checkClock(state, deps)]
   save(file, state, deps)

@@ -215,6 +215,10 @@ function buildImplementPrompt(issue) {
     isJira
       ? '- pr_title: "' + ref + ' <summary>"   ·   closing_keyword: "" (Jira closes via transition, not keywords)'
       : '- pr_title: "<PREFIX> #' + ref + ': <summary>"   ·   closing_keyword: "' + 'Fixes #' + ref + '" for a Bug, else "Closes #' + ref + '"',
+    'When your change touches UI code (views, screens, components, styles, layouts, strings), fill `proof_targets`',
+    'with one entry per acceptance criterion: the criterion, the screen where a user would check it, and the plan',
+    '(free, paid, …) it concerns. Do not build for a simulator, emulator or browser to capture them: the command',
+    'captures the screens once the PRs are open. Leave `proof_targets` empty for a change with no UI.',
     'Set `success:false` (with `block_reason`) if you could not implement or could not make tests pass — the',
     'command will surface it and skip that issue\'s PR rather than open a broken one. When the block is a',
     'question only the user can answer, put it in `needs_input` as well, so the command can ask it.',
@@ -239,6 +243,7 @@ const RESULT_SCHEMA = {
     pr_title: { type: 'string' },
     closing_keyword: { type: 'string' },
     block_reason: { type: 'string' },      // when success:false
+    proof_targets: { type: 'array', items: { type: 'string' } },   // UI shots for the P5 visual proof
     needs_input: { type: 'array', items: { type: 'string' } },   // questions that parked the issue
   },
   required: ['ref', 'branch', 'success', 'summary'],

@@ -83,6 +83,17 @@ test('budgets grow with the change and for mobile projects', () => {
   assert.strictEqual(edit(), null)
 })
 
+test('a visual proof run adds 10 minutes to the budget', () => {
+  assert.deepStrictEqual([budgetFor({ edits: 0, proof: true }).warn, budgetFor({ edits: 0, proof: true }).stop], [30 * MIN, 50 * MIN])
+  assert.strictEqual(budgetFor({ edits: 0, mobile: true, proof: true }).stop, 70 * MIN)
+  start()
+  bash('node "$CLAUDE_PLUGIN_ROOT/skills/work-issue/scripts/proof.js" config')
+  now += 25 * MIN
+  assert.strictEqual(edit(), null)
+  now += 5 * MIN
+  assert.match(edit(), /Time warning/)
+})
+
 test('excludes time waiting for the user', () => {
   start()
   send('Stop', { background_tasks: [] })
