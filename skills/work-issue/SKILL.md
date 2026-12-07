@@ -86,7 +86,7 @@ Refs are spliced into the `git`, `gh`, and `jira` commands run further down (bra
 Then count the surviving refs:
 
 - **One ref → sequential mode (default).** Run the full interactive workflow below (Steps 0–12) exactly as written. The clarifying-questions gate (Step 5) and architecture-choice gate (Step 6) need a human in the loop, so a single issue keeps the rich back-and-forth.
-- **Two or more refs → parallel mode.** Implement them concurrently via the workflow described in the next section, then open PR(s). Use parallel mode when the user passes a batch of issues — it is best for Bugs and well-specified Tasks. If any ref is a **Feature likely to need design discussion**, tell the user it is better done on its own in sequential mode, and offer to either implement it autonomously (the agent records its assumptions for review) or split it out.
+- **Two or more refs → parallel mode.** Implement them concurrently via the workflow described in the next section, then open PR(s). Use parallel mode when the user passes a batch of issues — it is best for Bugs and well-specified Tasks. If any ref is a **Feature likely to need design discussion**, tell the user it is better done on its own in sequential mode, and offer to either implement it autonomously (the agent records its assumptions for review, and the issue is passed with `solo: true`) or split it out.
 
 ---
 
@@ -135,7 +135,11 @@ MAX_PARALLEL=$(( CORES / 2 > 0 ? CORES / 2 : 1 ))
 
 The workflow defaults to 4 when `maxParallel` is missing.
 
-Each issue may also carry an optional `hint` string, such as a prior read-only analysis from `sprint-quick-wins`. The agent receives it in a fenced block as data to verify, never as a spec.
+**Warm worktrees when issues outnumber the slots.** A new worktree has no build output, so every agent in a fresh worktree pays for a cold build (Gradle modules, Kotlin, kapt/ksp, an empty DerivedData) even when its tests take seconds. When there are no more issues than `maxParallel`, each issue still gets its own agent and worktree, so a small batch is never slowed down. When there are more, the workflow spreads them over `maxParallel` worktrees instead of queueing a fresh one per issue: each lane agent works its issues one after another in one worktree, each on its own branch fresh from `origin/$DEFAULT_BRANCH`, with its own tests and its own commit. It resets the tree between issues with `git reset --hard && git clean -fd` and never `git clean -x`, which would delete the build folders that keep the build warm. Mark an issue `solo: true` to keep it in its own worktree — do that for a Feature or any risky change kept in the batch. Every result is still one issue with its own branch and PR.
+
+Agents also keep verification narrow: the fail-first regression check runs only the one test file or class (`--tests <Class> --offline` for Gradle, `-only-testing:` for xcodebuild) with no lint, Gradle tasks run with `--build-cache` so other worktrees' outputs are reused, and linters run on the changed files where they take paths.
+
+Each issue may also carry an optional `solo` flag (above) and an optional `hint` string, such as a prior read-only analysis from `sprint-quick-wins`. The agent receives it in a fenced block as data to verify, never as a spec.
 
 Each agent fetches its issue, creates branch `issue-<n>` (GitHub) or `<KEY>` uppercase (Jira) from `origin/$DEFAULT_BRANCH` — if that branch already exists from an earlier run, the agent stops with `success:false` and names the pre-existing branch in `block_reason` rather than reusing it — implements the change, **writes and runs tests (hard gate — same rule as Step 8)**, **updates every stale doc (hard gate — same rule as Step 8b)**, and commits with the correct issue-tagged, signature-free message. Agents are autonomous (no mid-run questions) and record any judgement calls in `assumptions[]`. They do **not** push or open PRs. The workflow returns:
 
@@ -165,7 +169,7 @@ git -C "$REPO_ROOT" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$
 done
 ```
 
-Run it once per validated `$BRANCH`. Never pass `--force`: `git worktree remove` refuses a worktree with uncommitted changes, and that refusal is reported to the user with the worktree path rather than overridden.
+Run it once per validated `$BRANCH`. A lane worktree has only its last issue's branch checked out, so it is removed with that branch; the lane's other branches are in no worktree and need nothing. Never pass `--force`: `git worktree remove` refuses a worktree with uncommitted changes, and that refusal is reported to the user with the worktree path rather than overridden.
 
 ### P4 — Pick separate or combined PRs (no question)
 
@@ -240,7 +244,7 @@ A run can scroll for hours. A question written as plain text in the log scrolls 
 
 ## Time budget
 
-Local verification must not cost more than the change. A hook times each issue from the start of this skill to the opening of its PR (each agent of a batch has its own clock; time waiting for the user is excluded):
+Local verification must not cost more than the change. A hook times each issue from the start of this skill to the opening of its PR (each agent of a batch has its own clock, which stops when the agent finishes and restarts at each new issue branch of a lane; time waiting for the user is excluded):
 
 | Change size | Warning | Stop |
 | --- | --- | --- |

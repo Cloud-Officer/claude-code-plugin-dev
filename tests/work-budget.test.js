@@ -216,6 +216,53 @@ test('a batch gives each agent its own clock and the main session none', () => {
   assert.deepStrictEqual(stateFiles(), [])
 })
 
+test('a finished agent keeps its end time and stops being timed', () => {
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  edit({ agent_id: 'a1' })
+  now += 6 * MIN
+  send('SubagentStop', { agent_id: 'a1' })
+  const ended = now
+  now += 90 * MIN
+  assert.strictEqual(edit({ agent_id: 'a1' }), null)
+  send('SubagentStop', { agent_id: 'a1' })
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state', 's1.a1.json'), 'utf8'))
+  assert.strictEqual(state.ended, ended)
+  assert.strictEqual(state.edits, 1)
+})
+
+test('a lane agent restarts its clock at each new issue branch', () => {
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  edit({ agent_id: 'a1' })
+  now += 19 * MIN
+  edit({ agent_id: 'a1' })
+  assert.strictEqual(bash('git checkout -b DEV-2 origin/master', { agent_id: 'a1' }), null)
+  now += 5 * MIN
+  assert.strictEqual(edit({ agent_id: 'a1' }), null)
+  now += 15 * MIN
+  assert.match(edit({ agent_id: 'a1' }), /Time warning: 20 min.*\(2 edits\)/)
+  bash('git switch -c DEV-3 origin/master', { agent_id: 'a1' })
+  bash('git checkout -b issue-4 origin/master')
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state', 's1.a1.json'), 'utf8'))
+  assert.strictEqual(state.edits, 0)
+})
+
+test('a new batch drops the previous agents and opening its PRs ends the batch', () => {
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  edit({ agent_id: 'old' })
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  assert.deepStrictEqual(stateFiles(), ['s1.json'])
+  edit({ agent_id: 'a1' })
+  send('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr create --base master' } })
+  assert.deepStrictEqual(stateFiles(), [])
+})
+
+test('a single issue started after a batch drops the batch agents', () => {
+  send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
+  edit({ agent_id: 'a1' })
+  start()
+  assert.deepStrictEqual(stateFiles(), ['s1.json'])
+})
+
 test('an agent clock includes its first command', () => {
   send('PreToolUse', { tool_name: 'Workflow', tool_input: { name: 'work-issue-parallel' } })
   assert.match(edit({ agent_id: 'a1', duration_ms: 20 * MIN }), /Time warning: 20 min/)
@@ -253,7 +300,7 @@ test('hooks.json wires both hooks to every event they handle', () => {
   for (const tool of ['Skill', 'Workflow', 'AskUserQuestion']) assert.ok(wired('PreToolUse', 'work-budget.js', tool))
   for (const event of ['PostToolUse', 'PostToolUseFailure']) for (const tool of ['Bash', 'Edit', 'Write', 'mcp__plugin_co-dev_github__create_pull_request']) assert.ok(wired(event, 'work-budget.js', tool))
   assert.ok(wired('UserPromptExpansion', 'work-budget.js', 'co-dev:work-issue'))
-  for (const event of ['UserPromptSubmit', 'Stop', 'SessionEnd']) assert.ok(wired(event, 'work-budget.js'))
+  for (const event of ['UserPromptSubmit', 'Stop', 'SubagentStop', 'SessionEnd']) assert.ok(wired(event, 'work-budget.js'))
 })
 
 test('runs as a hook: silent and exit 0 on bad input', () => {

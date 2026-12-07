@@ -143,10 +143,11 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /work-issue-parallel/ }))?.text).toBe('work-issue-parallel · 0/2 done')
   expect((await ui.find({ type: 'Text', text: /Bash/ }))?.text).toBe('  Bash: npm test')
+  expect((await ui.find({ type: 'Text', text: /testing/ }))?.text).toBe(' · 0 min · testing (1 test run)')
   expect((await ui.find({ type: 'Link', key: undefined }))?.props).toMatchObject({ href: 'https://github.com/acme/app/issues/12', label: '12' })
   await ui.unmount()
 
-  await $.agent.report({ agentId: 'agent-1', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text: 'ok' })
+  await $.agent.report({ agentId: 'agent-1', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text: '{"success":true,"pr_title":"Feat #12: x"}' })
   await $.agent.report({ agentId: 'agent-2', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'failed', text: 'no' })
   await $.tool.call({ tool: 'Bash', command: 'gh pr create --head issue-12 --title "Feat #12: x"' })
 
@@ -154,6 +155,7 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
     const pane = await $.ui.mount({ ...PANE, surface })
     expect((await pane.find({ type: 'Text', text: /work-issue-parallel/ }))?.text).toBe('work-issue-parallel · 2/2 done')
     expect((await pane.find({ type: 'Text', text: /^✗/ }))?.props).toMatchObject({ color: 'error' })
+    expect((await pane.find({ type: 'Text', text: /Feat #12/ }))?.text).toBe('  Feat #12: x')
     expect((await pane.find({ type: 'Link', text: /PR/ }))?.props).toMatchObject({ href: 'https://github.com/acme/app/pull/40' })
     await pane.unmount()
   }
@@ -162,6 +164,7 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
 test('the runs command answers in text when no pane can be placed', async ($, on) => {
   repo(on, null)
   mock.env(on, {})
+  mock.clock(on, { now: 0 })
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'narrow' } }))
 
   const answer = await $.command.run({ command: 'co-dev-runs', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
@@ -200,7 +203,7 @@ test('the status line shows the work-issue clock against its budget', async ($, 
   files['s1.json'] = { batch: true, touched: 31 * MIN }
   files['s1.agent-a.json'] = { started: 30 * MIN, waited: 0, edits: 30, touched: 31 * MIN }
   await clock.advance(10 * 1000)
-  expect(lines.at(-1)).toBe('work-issue batch: 1 agent, slowest 0 / 60 min (large change, 30 edits)')
+  expect(lines.at(-1)).toBe('work-issue batch: 1 running, slowest 0 / 60 min (large change, 30 edits)')
 
   delete files['s1.json']
   delete files['s1.agent-a.json']

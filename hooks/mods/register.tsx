@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { sessionFiles, stateDir, statusText } from './budget.mjs'
 import { githubRepo, jiraBase, linkify, prUrls, refUrl } from './links.mjs'
 import { findReport, headline } from './report.mjs'
-import { addAgent, attachPr, describeCall, finishAgent, hasAgent, isWatched, runsText, setStep, startRun, tally, visible, workflowName } from './runs.mjs'
+import { addAgent, agentName, agentSummary, attachPr, finishAgent, hasAgent, isWatched, noteCall, runsText, startRun, tally, visible, workflowName } from './runs.mjs'
 import type { Run } from './state'
 
 const PANE = 'co-dev-runs'
@@ -12,7 +12,7 @@ const CARD_MIN_COLUMNS = 60
 const TICK_MS = 10 * 1000
 const MARK = { running: '…', done: '✓', failed: '✗', stopped: '■' } as const
 
-const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { shape: 'runs-1' })
+const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { shape: 'runs-2' })
 
 type LinkContext = { repo: string | null; jira: string | null }
 
@@ -78,8 +78,8 @@ async function openPane($: EngineInterface) {
   }
 }
 
-async function noteStep($: EngineInterface, agentId: string, step: string) {
-  if (hasAgent(await read($, runs), agentId)) await update($, runs, list => setStep(list, agentId, step))
+async function noteStep($: EngineInterface, agentId: string, tool: string, input: Record<string, unknown>) {
+  if (hasAgent(await read($, runs), agentId)) await update($, runs, list => noteCall(list, agentId, { tool, input }))
 }
 
 async function noteResult($: EngineInterface, name: string | null, agentId: string | undefined, haystack: string, result: unknown, text: string | undefined) {
@@ -117,7 +117,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'co-dev-runs' }, async $ => {
     const isPlaced = await openPane($)
-    const text = runsText(await read($, runs))
+    const text = runsText(await read($, runs), await $.clock.now())
 
     return { text: isPlaced ? 'Parallel runs pane opened.\n\n' + text : text }
   })
@@ -126,7 +126,7 @@ export const register: Register = on => {
     const agentId = e.agentId
     const name = e.tool === 'Workflow' ? workflowName(e) : null
 
-    if (agentId !== undefined) await quietly(() => noteStep($, agentId, describeCall(e.tool, e)))
+    if (agentId !== undefined) await quietly(() => noteStep($, agentId, e.tool, e as unknown as Record<string, unknown>))
 
     const ran = await next(e)
 
@@ -146,7 +146,10 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('agent.report', async ($, e, next) => {
-    await quietly(() => update($, runs, list => finishAgent(list, e.agentId, e.status)))
+    await quietly(async () => {
+      const at = await $.clock.now()
+      await update($, runs, list => finishAgent(list, e.agentId, e.status, { at, text: e.text }))
+    })
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -175,6 +178,7 @@ export const register: Register = on => {
     const shown: Run[] = visible(await read($, runs))
     const ctx = await linkContext($)
     const width = Math.max(20, e.props.bodyColumns)
+    const now = await $.clock.now()
 
     if (shown.length === 0) return <Text dimColor>No parallel run yet. It fills in when work-issue, sprint-quick-wins or code-review-deep starts its agents.</Text>
 
@@ -185,16 +189,20 @@ export const register: Register = on => {
             <Text bold>{run.name} · {tally(run)}</Text>
             {run.agents.map(agent => {
               const issue = agent.ref === null ? null : refUrl(agent.ref, ctx)
-              const name = agent.ref ?? agent.label
+              const name = agentName(agent)
+              const summary = agentSummary(agent, now)
+              const detail = agent.status === 'running' ? (agent.step === agent.phase ? null : agent.step) : agent.outcome ?? null
+              const prs = agent.prs ?? (agent.pr === null ? [] : [agent.pr])
 
               return (
                 <Box key={agent.id} flexDirection="column">
                   <Box>
                     <Text color={agent.status === 'failed' ? 'error' : agent.status === 'done' ? 'success' : undefined}>{MARK[agent.status]} </Text>
                     {issue === null ? <Text bold>{name}</Text> : <Link href={issue} label={name} />}
+                    {summary !== '' && <Text dimColor>{' · ' + summary}</Text>}
                   </Box>
-                  <Text dimColor wrap="truncate-end">{'  ' + agent.step.slice(0, width - 2)}</Text>
-                  {agent.pr !== null && <Link href={agent.pr} label={'  PR ' + agent.pr.replace(/^https:\/\/github\.com\//, '')} />}
+                  {detail !== null && <Text dimColor wrap="truncate-end">{'  ' + detail.slice(0, width - 2)}</Text>}
+                  {prs.map(pr => <Link key={pr} href={pr} label={'  PR ' + pr.replace(/^https:\/\/github\.com\//, '')} />)}
                 </Box>
               )
             })}

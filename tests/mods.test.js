@@ -176,8 +176,22 @@ test('statusText for a batch names the agent closest to its limit', () => {
     { started: 0, touched: now - 13 * 60 * MIN },
     null,
   ]
-  assert.strictEqual(budget.statusText(main, agents, now), 'work-issue batch: 2 agents, slowest 30 / 40 min (small change, 1 edit) · past the 20 min warning')
+  assert.strictEqual(budget.statusText(main, agents, now), 'work-issue batch: 2 running, slowest 30 / 40 min (small change, 1 edit) · past the 20 min warning')
   assert.strictEqual(budget.statusText(main, [], now), 'work-issue batch: starting')
+})
+
+test('statusText stops the clock of a finished or silent agent', () => {
+  const now = 104 * MIN
+  const main = { batch: true, touched: now }
+  const finished = { started: 0, edits: 4, ended: 6 * MIN, touched: 6 * MIN }
+  const silent = { started: 0, edits: 2, touched: 9 * MIN }
+  const running = { started: 100 * MIN, edits: 1, touched: now }
+  assert.strictEqual(budget.elapsed(finished, now), 6 * MIN)
+  assert.strictEqual(budget.elapsed(silent, now), 9 * MIN)
+  assert.strictEqual(budget.elapsed({ ...finished, idleSince: 5 * MIN }, now), 5 * MIN)
+  assert.strictEqual(budget.statusText(main, [finished, silent, running], now), 'work-issue batch: 1 running, 2 done, slowest 4 / 40 min (small change, 1 edit)')
+  assert.strictEqual(budget.statusText(main, [finished, silent], now), 'work-issue batch: 2 done, longest 9 min')
+  assert.strictEqual(budget.statusText({ started: 0, edits: 1, touched: 10 * MIN }, [], 50 * MIN), 'work-issue: 10 / 40 min (small change, 1 edit)')
 })
 
 test('workflowName reads the name argument or the script meta', () => {
@@ -236,7 +250,66 @@ test('run state moves an agent from start through steps to its end and PR', () =
   assert.strictEqual(runs.finishAgent(list, 'a1', 'stopped')[0].agents[0].status, 'stopped')
   assert.strictEqual(runs.finishAgent(list, 'a1', 'odd')[0].agents[0].status, 'done')
 
-  assert.strictEqual(runs.runsText(list), 'work-issue-parallel (2/2 done)\n  12 — done — https://github.com/acme/app/pull/40\n  DEV-7 — failed — https://github.com/acme/app/pull/41')
+  assert.strictEqual(runs.runsText(list, 1), 'work-issue-parallel (2/2 done)\n  12 — 0 min — done — https://github.com/acme/app/pull/40\n  DEV-7 — 0 min — failed — https://github.com/acme/app/pull/41')
+})
+
+test('phaseOf names what an agent is doing from its tool call', () => {
+  const bash = command => runs.phaseOf('Bash', { command })
+  assert.strictEqual(bash('LOG=$(mktemp); timeout -k 10 300 node --test tests/a.test.js > "$LOG" 2>&1'), 'testing')
+  assert.strictEqual(bash('./gradlew --build-cache :app:testDebugUnitTest --tests FooTest --offline'), 'testing')
+  assert.strictEqual(bash('xcodebuild -scheme App -only-testing:AppTests/FooTests test'), 'testing')
+  assert.strictEqual(bash('./gradlew assembleDebug'), 'building')
+  assert.strictEqual(bash('npx eslint src/a.js'), 'linting')
+  assert.strictEqual(bash('./gradlew lintDebug'), 'linting')
+  assert.strictEqual(bash("git commit -F - <<'EOF'"), 'committing')
+  assert.strictEqual(bash('git checkout -b issue-12 origin/master'), 'branching')
+  assert.strictEqual(bash('gh issue view 12 --comments'), 'reading the issue')
+  assert.strictEqual(bash('ls'), 'running commands')
+  assert.strictEqual(runs.phaseOf('Edit', {}), 'editing')
+  assert.strictEqual(runs.phaseOf('Grep', {}), 'exploring')
+  assert.strictEqual(runs.phaseOf('mcp__github__issue_read', {}), 'reading the issue')
+  assert.strictEqual(runs.phaseOf('TodoWrite', {}), null)
+})
+
+test('a lane agent follows its current issue, counts its work and reports each PR', () => {
+  const MIN = 60000
+  let list = runs.startRun([], { runId: 'wf_1', name: 'work-issue-parallel', at: 0 })
+  list = runs.addAgent(list, { runId: 'wf_1', agentId: 'a1', label: 'impl:12+13+DEV-4', at: 0 })
+  assert.deepStrictEqual(runs.refsOf('impl:12+13+DEV-4'), ['12', '13', 'DEV-4'])
+  assert.deepStrictEqual(runs.refsOf('impl:12+bad ref'), [])
+  list = runs.noteCall(list, 'a1', { tool: 'Edit', input: { file_path: '/r/a.js' } })
+  list = runs.noteCall(list, 'a1', { tool: 'Bash', input: { command: 'git checkout -b issue-13 origin/master' } })
+  list = runs.noteCall(list, 'a1', { tool: 'Bash', input: { command: 'npm test' } })
+  list = runs.noteCall(list, 'a1', { tool: 'TodoWrite', input: {} })
+  const agent = list[0].agents[0]
+  assert.strictEqual(runs.agentName(agent), '13 (2 of 3)')
+  assert.strictEqual(runs.agentSummary(agent, 7 * MIN), '7 min · testing (1 edit, 1 test run)')
+  assert.strictEqual(agent.step, 'TodoWrite')
+
+  list = runs.finishAgent(list, 'a1', 'completed', { at: 9 * MIN, text: JSON.stringify({ results: [{ success: true }, { success: true }, { success: false }] }) })
+  list = runs.noteCall(list, 'a1', { tool: 'Edit', input: {} })
+  list = runs.attachPr(list, { haystack: 'gh pr create --head issue-12', url: 'https://github.com/acme/app/pull/1' })
+  list = runs.attachPr(list, { haystack: 'gh pr create --head issue-13', url: 'https://github.com/acme/app/pull/2' })
+  list = runs.attachPr(list, { haystack: 'gh pr create --head issue-13', url: 'https://github.com/acme/app/pull/2' })
+  const done = list[0].agents[0]
+  assert.strictEqual(runs.agentName(done), '12 + 13 + DEV-4')
+  assert.strictEqual(runs.agentSummary(done, 60 * MIN), '9 min')
+  assert.deepStrictEqual([done.status, done.outcome, done.edits, done.prs], ['done', '2 ready, 1 blocked', 1, ['https://github.com/acme/app/pull/1', 'https://github.com/acme/app/pull/2']])
+  assert.strictEqual(runs.runsText(list, 60 * MIN), 'work-issue-parallel (1/1 done)\n  12 + 13 + DEV-4 — 9 min — 2 ready, 1 blocked — https://github.com/acme/app/pull/1 — https://github.com/acme/app/pull/2')
+})
+
+test('outcomeOf reads a single agent report and marks a blocked one as failed', () => {
+  assert.deepStrictEqual(runs.outcomeOf('{"success":true,"pr_title":"Fix #12: x","title":"t"}'), { ok: true, text: 'Fix #12: x' })
+  assert.deepStrictEqual(runs.outcomeOf('Result:\n{"success":false,"block_reason":"tests fail"}'), { ok: false, text: 'blocked: tests fail' })
+  assert.strictEqual(runs.outcomeOf('{"success":true,"summary":"' + 'x'.repeat(200) + '"}').text.length, 80)
+  assert.strictEqual(runs.outcomeOf('plain text'), null)
+  assert.strictEqual(runs.outcomeOf('{broken'), null)
+  assert.strictEqual(runs.outcomeOf(undefined), null)
+
+  let list = runs.startRun([], { runId: 'wf_1', name: 'work-issue-parallel', at: 0 })
+  list = runs.addAgent(list, { runId: 'wf_1', agentId: 'a1', label: 'impl:12', at: 0 })
+  list = runs.finishAgent(list, 'a1', 'completed', { at: 1, text: '{"success":false,"block_reason":"no tests"}' })
+  assert.deepStrictEqual([list[0].agents[0].status, list[0].agents[0].outcome], ['failed', 'blocked: no tests'])
 })
 
 test('attachPr matches a Jira key exactly and keeps only the five latest runs', () => {
@@ -249,5 +322,5 @@ test('attachPr matches a Jira key exactly and keeps only the five latest runs', 
   assert.strictEqual(runs.attachPr(list, { haystack: 'XDEV-1', url: 'u' })[4].agents[0].pr, null)
   assert.strictEqual(runs.attachPr(list, { haystack: 'title DEV-1: x', url: 'u' })[4].agents[0].pr, 'u')
   assert.strictEqual(runs.runsText([]), 'No parallel work-issue, sprint-quick-wins or code-review-deep run in this session yet.')
-  assert.ok(runs.runsText(list).startsWith('code-review-deep (0/1 done)\n  DEV-1 — starting\n\ncode-review-deep (0/0 done)'))
+  assert.ok(runs.runsText(list, 7).startsWith('code-review-deep (0/1 done)\n  DEV-1 — 0 min · starting\n\ncode-review-deep (0/0 done)'))
 })

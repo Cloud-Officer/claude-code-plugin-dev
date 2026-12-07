@@ -2,6 +2,7 @@ const MIN = 60 * 1000
 const STATE_TTL_MS = 12 * 60 * 60 * 1000
 const MOBILE_FACTOR = 1.5
 const PROOF_ALLOWANCE = 10 * MIN
+const QUIET_MS = 30 * MIN
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 
 export const BUDGETS = [
@@ -29,10 +30,17 @@ export function isLive(state, now) {
   return state !== null && typeof state === 'object' && typeof state.touched === 'number' && now - state.touched < STATE_TTL_MS
 }
 
-export function elapsed(state, now) {
-  const idle = typeof state.idleSince === 'number' ? Math.max(0, now - state.idleSince) : 0
+export function endOf(state, now) {
+  if (typeof state.ended === 'number') return state.ended
 
-  return Math.max(0, now - state.started - (state.waited ?? 0) - idle)
+  return typeof state.touched === 'number' && now - state.touched > QUIET_MS ? state.touched : null
+}
+
+export function elapsed(state, now) {
+  const until = endOf(state, now) ?? now
+  const idle = typeof state.idleSince === 'number' ? Math.max(0, until - state.idleSince) : 0
+
+  return Math.max(0, until - state.started - (state.waited ?? 0) - idle)
 }
 
 function minutes(ms) {
@@ -67,9 +75,14 @@ export function statusText(main, agents, now) {
 
     if (live.length === 0) return 'work-issue batch: starting'
 
-    const slowest = live.map(state => clock(state, now)).sort((a, b) => b.ratio - a.ratio)[0]
+    const running = live.filter(state => endOf(state, now) === null)
+    const done = live.length - running.length
 
-    return 'work-issue batch: ' + live.length + (live.length === 1 ? ' agent' : ' agents') + ', slowest ' + slowest.text
+    if (running.length === 0) return 'work-issue batch: ' + done + ' done, longest ' + minutes(Math.max(...live.map(state => elapsed(state, now)))) + ' min'
+
+    const slowest = running.map(state => clock(state, now)).sort((a, b) => b.ratio - a.ratio)[0]
+
+    return 'work-issue batch: ' + running.length + ' running' + (done ? ', ' + done + ' done' : '') + ', slowest ' + slowest.text
   }
 
   if (typeof main.started !== 'number') return undefined
