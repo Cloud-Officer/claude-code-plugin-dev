@@ -10,6 +10,7 @@ const { execFileSync } = require('node:child_process')
 const CATALOG = path.join(__dirname, 'references', 'cloud-officer-tools.md')
 const CONTEXT_PATH = 'claude/context.md'
 const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
+const GITHUB_REMOTE = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?\/?$/
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const MISS_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_TOTAL = 9500
@@ -48,7 +49,7 @@ function writePrivate(file, data) {
 }
 
 function parseRemote(url) {
-  const m = String(url || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
+  const m = GITHUB_REMOTE.exec(String(url || '').trim())
   if (!m || !NAME.test(m[1]) || !NAME.test(m[2])) return null
   return { owner: m[1], repo: m[2] }
 }

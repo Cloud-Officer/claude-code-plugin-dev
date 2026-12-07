@@ -49,6 +49,27 @@ test('parses GitHub remotes and rejects unsafe names', () => {
   assert.strictEqual(hook.parseRemote('https://github.com/a/..'), null)
 })
 
+test('parses every github.com remote spelling and rejects look-alike hosts', () => {
+  assert.deepStrictEqual(hook.parseRemote('https://x-token@github.com/acme/app.git/'), { owner: 'acme', repo: 'app' })
+  assert.deepStrictEqual(hook.parseRemote('ssh://git@github.com/acme/app.js.git'), { owner: 'acme', repo: 'app.js' })
+  assert.strictEqual(hook.parseRemote('git@gitlab.com:acme/app.git'), null)
+  assert.strictEqual(hook.parseRemote('https://github.com.evil.io/acme/app'), null)
+  assert.strictEqual(hook.parseRemote('https://gitlab.com/github.com/acme/app.git'), null)
+  assert.strictEqual(hook.parseRemote('https://evilgithub.com/acme/app.git'), null)
+  assert.strictEqual(hook.parseRemote(null), null)
+  assert.strictEqual(hook.parseRemote(''), null)
+})
+
+test('uses the same remote parser as workspace-context', () => {
+  assert.strictEqual(hook.parseRemote, require('../hooks/workspace-context.js').parseRemote)
+})
+
+test('does not fetch a scope for a GitLab remote whose path contains github.com', () => {
+  const deps = makeDeps({ props: propsOf('iso13485', 'C'), remote: 'https://gitlab.com/github.com/acme/app.git' })
+  assert.strictEqual(hook.resolveScope('.', deps), null)
+  assert.strictEqual(deps.calls.gh, 0)
+})
+
 test('normalizes property values and flags unknown ones', () => {
   assert.strictEqual(hook.normalizeCompliance('ISO-27001'), 'iso27001')
   assert.strictEqual(hook.normalizeCompliance('Both'), 'both')

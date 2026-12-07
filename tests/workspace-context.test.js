@@ -154,6 +154,8 @@ test('rejects remotes whose owner or name is not a plain GitHub name', () => {
   assert.deepStrictEqual(hook.parseRemote('git@github.com:Acme/app.git'), { owner: 'Acme', repo: 'app' })
   assert.strictEqual(hook.parseRemote('git@github.com:Ac me/app.git'), null)
   assert.strictEqual(hook.parseRemote('https://gitlab.com/Acme/app.git'), null)
+  assert.strictEqual(hook.parseRemote('https://gitlab.com/github.com/Acme/app.git'), null)
+  assert.strictEqual(hook.parseRemote('https://github.com.evil.io/Acme/app'), null)
 })
 
 test('only answers SessionStart and honours the off switch', () => {
