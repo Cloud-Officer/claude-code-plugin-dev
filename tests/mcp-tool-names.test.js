@@ -9,9 +9,6 @@ const root = path.join(__dirname, '..')
 const skillsDir = path.join(root, 'skills')
 const bundledServers = Object.keys(JSON.parse(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8')).mcpServers)
 
-// query-db and analyze-db get their twins in a separate change.
-const twinExempt = new Set(['query-db', 'analyze-db'])
-
 const githubTools = new Set([
   'add_comment_to_pending_review', 'add_issue_comment', 'add_reply_to_pull_request_comment', 'assign_copilot_to_issue',
   'create_branch', 'create_or_update_file', 'create_pull_request', 'create_repository', 'delete_file',
@@ -38,7 +35,7 @@ const allowedTools = (file) => {
 describe('MCP tool names', () => {
   for (const dir of fs.readdirSync(skillsDir)) {
     const file = path.join(skillsDir, dir, 'SKILL.md')
-    if (twinExempt.has(dir) || !fs.existsSync(file)) continue
+    if (!fs.existsSync(file)) continue
     const tools = new Set(allowedTools(file))
 
     it(`skills/${dir} grants both name forms for every bundled MCP server`, () => {
