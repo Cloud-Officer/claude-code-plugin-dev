@@ -1,6 +1,8 @@
 {
-  "description": "Block git worktrees created outside the repository, block test, lint and build runs that can hang, warn when a work-issue run takes too long for its size, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, give each session a map of the workspace and its organization's context, reload direnv after every cd so commands use the right folder's credentials, and, through the mods module, link ticket references, show parallel runs in a pane, keep the work-issue time budget on the status line and draw severity reports as cards",
-  "modules": ["./mods/register.tsx"],
+  "description": "Block git worktrees created outside the repository, block test, lint and build runs that can hang, warn when a work-issue run takes too long for its size, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, stop a long run from ending its turn on a plain-text question nobody will see (ask-guard), raise a macOS notification whenever Claude waits for an answer or a permission, give each session a map of the workspace and its organization's context, reload direnv after every cd so commands use the right folder's credentials, and, through the mods module, link ticket references, show parallel runs in a pane, keep the work-issue time budget on the status line and draw severity reports as cards",
+  "modules": [
+    "./mods/register.tsx"
+  ],
   "hooks": {
     "PreToolUse": [
       {
@@ -62,6 +64,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/notify-waiting.js\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptExpansion": [
@@ -108,6 +120,11 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-budget.js\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ask-guard.js\"",
             "timeout": 10
           }
         ]
@@ -175,6 +192,17 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-budget.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/notify-waiting.js\"",
             "timeout": 10
           }
         ]

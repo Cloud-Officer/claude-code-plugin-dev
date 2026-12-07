@@ -153,7 +153,7 @@ The implementation rules (branch naming, issue-type → commit prefix, the test 
 
 Every `branch` in `results` is an agent return, not a locally derived value — the interpolation boundary from `## Arguments` applies: before it is used in **any** command here or in P4 (`git diff`, `git checkout`, `git merge`), it must match `^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$`; treat any result whose branch fails as `success:false` and report its ref — rejected, never sanitised.
 
-Present a compact per-issue summary from `results`: outcome, branch, `test_status`, `docs_status`, `files_changed`, and any `assumptions`. A successful result with an empty `docs_status`, or one whose `files_changed` has no doc file while the change alters behaviour a doc could describe, gets the step 8b sweep on its branch before P4 — do not open its PR on trust. For any `success:false`, show `block_reason` and **exclude it from PR creation** — offer to retry it in sequential mode. Without auto-PR mode, let the user eyeball the diffs (`git diff origin/$DEFAULT_BRANCH...<branch>`) and confirm before opening anything. With auto-PR mode on, print the summary and go straight to P4 without waiting.
+Present a compact per-issue summary from `results`: outcome, branch, `test_status`, `docs_status`, `files_changed`, and any `assumptions`. A successful result with an empty `docs_status`, or one whose `files_changed` has no doc file while the change alters behaviour a doc could describe, gets the step 8b sweep on its branch before P4 — do not open its PR on trust. For any `success:false`, show `block_reason` and **exclude it from PR creation**. A `success:false` result with a non-empty `needs_input` is **parked**, not failed. Once the summary is printed, ask every parked issue's questions together in `AskUserQuestion` (as few calls as possible, at most four questions per call, each labelled with its ref). Then rerun each answered issue in sequential mode, with the answers as decisions already made, so its step 5 does not ask again. Other `success:false` results get an offer to retry in sequential mode. Without auto-PR mode, let the user eyeball the diffs (`git diff origin/$DEFAULT_BRANCH...<branch>`) and confirm before opening anything. With auto-PR mode on, print the summary and go straight to P4 without waiting.
 
 ### P3b — Remove the batch's worktrees
 
@@ -177,8 +177,8 @@ Choose the shape yourself; do **not** ask with `AskUserQuestion`:
 
 State the choice in one line (e.g. "Separate PRs for #123, #124; combined PR for #125 + #126 — they conflict in `app/models/user.rb`") and carry on. Then open the PRs — immediately in auto-PR mode, otherwise after the single confirmation from P3.
 
-- **Separate PRs (one per issue)** — `create-pr` takes no branch argument; it pushes and opens the PR for whatever branch is checked out. So for each successful result, `git checkout <branch>` in the main checkout **first**, then verify `git rev-parse --abbrev-ref HEAD` equals `<branch>` before invoking `create-pr` — if it does not (the checkout failed: branch never created, dirty tree), skip that issue and report it, or `create-pr` would push and open a PR from whatever branch is checked out, typically the default branch. Then invoke `create-pr` with its `pr_title`, adding its `closing_keyword` and a **Documentation** line from its `docs_status` to the PR **body** (GitHub). `create-pr` returns the tree to the default branch, so the next result starts clean.
-- **Combined PR (per conflicting group, or all when asked)** — create one integration branch from `origin/$DEFAULT_BRANCH`, merge each of the group's issue branches into it (`git merge --no-ff <branch>` per issue; resolve any conflicts, re-run tests), then open one PR via `create-pr`. Put **every** issue's closing keyword on its own line in the body (`Closes #123`, `Fixes #124`, …) so all of them auto-close on merge, plus one **Documentation** line per issue from its `docs_status`.
+- **Separate PRs (one per issue)** — `create-pr` takes no branch argument; it pushes and opens the PR for whatever branch is checked out. So for each successful result, `git checkout <branch>` in the main checkout **first**, then verify `git rev-parse --abbrev-ref HEAD` equals `<branch>` before invoking `create-pr` — if it does not (the checkout failed: branch never created, dirty tree), skip that issue and report it, or `create-pr` would push and open a PR from whatever branch is checked out, typically the default branch. Then invoke `create-pr` with its `pr_title`, adding its `closing_keyword`, a **Documentation** line from its `docs_status` and an **Assumptions / decisions to review** section from its `assumptions` to the PR **body** (GitHub). `create-pr` returns the tree to the default branch, so the next result starts clean.
+- **Combined PR (per conflicting group, or all when asked)** — create one integration branch from `origin/$DEFAULT_BRANCH`, merge each of the group's issue branches into it (`git merge --no-ff <branch>` per issue; resolve any conflicts, re-run tests), then open one PR via `create-pr`. Put **every** issue's closing keyword on its own line in the body (`Closes #123`, `Fixes #124`, …) so all of them auto-close on merge, plus one **Documentation** line and one **Assumptions / decisions to review** list per issue, from its `docs_status` and `assumptions`.
 
 In both cases the `create-pr` skill handles pushing, opening the PR, and watching CI (via the Actions runs REST API) — do not `git push` / `gh pr create` yourself. After PRs are open, run Steps 10–11 (update issue, post the tester QA checklist) per issue, and for Jira transition each to **Code Review**. The issue branches persist in the shared object store — leave them until the PRs merge.
 
@@ -223,6 +223,16 @@ Exact names only — never substring containment (`non-bug` must not match `bug`
 | Task | `#<issue>: <description>` | `#<issue>: <summary>` |
 
 For Jira issues, always use `<issue>: <description>` (the Jira key is the prefix).
+
+## Asking the user
+
+A run can scroll for hours. A question written as plain text in the log scrolls away, the turn ends, and the run sits waiting while the user thinks it is still working. So:
+
+- **Ask only through `AskUserQuestion`, never in plain text.** Put every pending question in one call, each one answerable on its own and with your recommended option first. The `ask-guard` Stop hook blocks a long turn that ends on a plain-text question, and the `notify-waiting` hook raises a desktop notification when the dialog opens.
+- **Ask up front.** Step 5 (and the step 6 design choice for a Feature) is where questions belong. Collect there every question the work will raise, including ones you can already see coming at the implementation stage, so the long part of the run never stops.
+- **Decide and log everything that can be undone.** Naming, which of two sound approaches, edge-case behaviour, test layout, a doc's wording: take your recommended option, keep going, and add one line to an **Assumptions / decisions to review** list. That list goes into the final summary and the PR body, where the user reviews it.
+- **Stop only for three things:** the scope itself is ambiguous (two readings would ship different features), the only way forward cannot be undone (dropping data, a destructive migration, a public API break, a force push), or there is a data or security risk. Then ask with `AskUserQuestion` straight away. Never end the turn on the question.
+- **In a batch, never stop the batch.** An agent with such a question returns `needs_input` and its issue is parked while the others finish (P3).
 
 ## Time budget
 
@@ -360,9 +370,11 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
    - Performance, security, or accessibility constraints
    - Design preferences when multiple approaches exist
 
-   **Present all questions to the user as a numbered list. Wait for answers before proceeding.**
+   This is the run's one blocking point (see `## Asking the user`), so also list the questions you expect at implementation time. Questions about choices that can be undone do not go here: decide them and log them.
 
-   If the user says "you decide" or "whatever you think is best", state your recommendation and get explicit confirmation before continuing.
+   **Ask them with `AskUserQuestion`, never as plain text**: as few calls as possible (at most four questions per call), your recommended option first in each. Wait for the answers before proceeding.
+
+   If the user answers "you decide" or "whatever you think is best", take your recommendation, add it to **Assumptions / decisions to review**, and continue.
 
    Skip for Bug fixes — the failure mode answers most of the questions.
 
@@ -380,7 +392,7 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
    - **Your recommendation with reasoning**
    - Concrete differences in files/components touched
 
-   **Wait for the user to pick an approach before implementing.**
+   **Ask the user to pick an approach with `AskUserQuestion`** (one option per approach, your recommendation first and marked), and wait for the choice before implementing.
 
 7. **Implement the changes** (all types)
    - For Feature type, follow the architecture chosen in step 6
@@ -388,7 +400,7 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
    - If Figma design context was extracted in step 2, use it to match the design (spacing, colors, typography, component structure)
    - **Use the `code-standards` skill for authoring standards.** It owns comment discipline (default none, hard cap one line), what earns a comment, and why rationale goes in the PR body instead — this step does not restate them
    - Sweep your own diff before moving on, per that skill: `git diff -U0 HEAD | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` — every added comment line must pass its one-line test or be deleted
-   - Implement incrementally, get user approval before proceeding to the next major change
+   - Implement incrementally without pausing for approval between changes. Decide and log the choices that can be undone, and stop only for the three reasons in `## Asking the user`
 
 8. **Write and run unit tests** (hard gate — required for any change that alters behavior: Bug, Feature, and Task alike)
 
@@ -430,6 +442,8 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
     **Precondition — tests gate (step 8):** Do not create the PR unless step 8 is satisfied: tests covering the change exist and pass, *or* a stated no-test exception applies. If neither holds, go back and write the tests first.
 
     **Precondition — docs gate (step 8b):** Do not create the PR until step 8b is done: every doc that describes the changed behaviour is updated in this branch, and the PR body carries a **Documentation** line listing the docs updated, or the docs checked when none needed a change. If you have not run the sweep, run it now — this is the step most often skipped.
+
+    **PR body — Assumptions / decisions to review:** when you decided and logged anything (see `## Asking the user`), list each decision in a section with that heading, one line each, so the reviewer can overturn it. Omit the section when there is nothing to list.
 
     **Precondition — comment sweep (step 7):** run `git diff -U0 HEAD | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` over the branch and delete every added comment that fails the `code-standards` one-line test. Rationale that is worth keeping goes into the PR body below, not back into the source.
 
@@ -569,7 +583,7 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
     ### If `USE_WORKTREE=yes` (worktree)
 
-    Two options — ask the user which they want, defaulting to **keep** so they can inspect or continue iterating:
+    Keep the worktree by default; do not stop to ask. Mention in the final summary that it is kept and how to remove it:
 
     - **Keep the worktree** (default): just `cd "$REPO_ROOT"` to return to the main checkout. The worktree at `.worktrees/$BRANCH` stays put for follow-up work.
     - **Remove the worktree** (if the PR has merged or the work is abandoned):
@@ -584,6 +598,8 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
     The local branch is preserved either way. Delete it explicitly with `git branch -D "$BRANCH"` once the PR is merged.
 
 ## Rules
+
+- Ask the user only through `AskUserQuestion`, never in plain text, and only at step 5/6 or for the three stop reasons in `## Asking the user`. Decide and log everything that can be undone, and list it under **Assumptions / decisions to review** in the final summary and the PR body
 
 - Run `gh`/`jira`/`git push` from the target repo's directory so direnv loads the right `GITHUB_TOKEN`/Jira token (see "Run from the target repo's directory" above) — step 3 `cd`s into `$REPO_ROOT`/the worktree; stay there
 - No change ships without tests: step 8 is a hard gate — any behavior-altering change (Bug, Feature, or Task) must be covered by unit tests that pass before the PR is created. Bug fixes need a regression test that fails before the fix and passes after. The only exception is changes with no unit-testable logic (pure copy/i18n, assets, formatting, config/docs, generated files), and that exception must be stated explicitly to the user — never skipped silently or excused with "hard to test"

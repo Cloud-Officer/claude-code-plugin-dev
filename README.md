@@ -73,6 +73,7 @@ install works across multiple accounts and tenants.
 * App Store Connect management (builds, TestFlight, reviews, IAPs, Xcode Cloud)
 * Google Play Store review management and analytics
 * Google Workspace integration (Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, Contacts, Chat) via optional [`workspace-mcp`](#google-workspace-mcp-optional) setup
+* Long runs that never wait unseen: a [hook](#ask-guard-hook) stops a long turn from ending on a plain-text question, and a [desktop notification](#waiting-notification-hook) fires whenever Claude waits for you
 * Interface [mods](#mods): clickable ticket links, a live pane for parallel runs, the `work-issue` time budget on the status line, and severity reports drawn as cards
 
 ## Installation
@@ -1138,6 +1139,16 @@ A `PreToolUse` hook on mail MCP tools (`hooks/email-guard.js`, needs `node`) che
 ### Slack guard hook
 
 A `PreToolUse` hook on Slack MCP tools (`hooks/slack-guard.js`, needs `node`) checks every send, schedule, draft, post or reply call from a tool whose name contains `slack` (for example the `slack` plugin's `slack_send_message` and `slack_schedule_message`, or the claude.ai Slack connector). It denies the call when the message opens with a greeting to a person (`Hi Yves,`, `Bonjour Marie,`, a lone `Hello`), ends with a sign-off and a name (`Thanks,` then `Yves`, or `Cheers, Yves`), or contains Markdown Slack does not render (`**bold**`, `#` headings, pipe tables, `[text](url)` links). A greeting to the whole channel (`Hi team,`, `Bonjour à tous,`, `<!channel>`) and a plain `Thanks!` are allowed, and text inside backticks or code blocks is not checked. Canvases take standard Markdown and are not checked. The denial tells Claude what to fix, and the `slack-writing` skill has the full house style. Set `CO_DEV_SLACK_GUARD=off` to disable it for a session.
+
+### Ask guard hook
+
+A `Stop` hook (`hooks/ask-guard.js`, needs `node`) catches the question that scrolls away. When a turn ran at least 10 tool calls since your last prompt and ends on a question in plain text (a last line ending in `?`, or a waiting phrase such as "waiting for your answer", "let me know which", "should I proceed", "dis-moi si"), it blocks the stop. Claude is told to ask with `AskUserQuestion`, which opens a dialog that stays on screen, or to take its recommended option and log it under **Assumptions / decisions to review** when the choice can be undone. Short chat turns, text in backticks or code blocks, and a turn already continued by a Stop hook are not checked. `CO_DEV_ASK_GUARD_MIN_TOOLS` changes the 10-call threshold, and `CO_DEV_ASK_GUARD=off` disables it.
+
+`work-issue` follows the same rule: it asks only up front (step 5, or the design choice for a Feature), decides and logs every choice that can be undone and lists it in the PR body, and stops only for unclear scope, an action that cannot be undone, or a data or security risk. In a batch, an issue with such a question is parked with `needs_input` while the others finish, and every parked question is asked in one dialog at the end.
+
+### Waiting notification hook
+
+`hooks/notify-waiting.js` (needs `node`, macOS only) raises a desktop notification when Claude Code waits for you: on every `Notification` event (a permission prompt, Claude idle and waiting for your input, an MCP form) and when an `AskUserQuestion` dialog opens, with the first question as the message. The title names the project folder. It uses `terminal-notifier` when it is installed (`brew install terminal-notifier`) and `osascript` otherwise, and passes the text as arguments, never inside a script. Claude Code sends the permission and idle events only when you seem away from the terminal (no typing for about six seconds, or 60 seconds after a reply). `CO_DEV_NOTIFY=off` disables it.
 
 ### Mods
 

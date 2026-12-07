@@ -115,6 +115,11 @@ function buildImplementPrompt(issue) {
     '   You are autonomous here (no human to ask mid-run). Where the issue is ambiguous, choose the most',
     '   conventional interpretation, implement it, and RECORD the assumption in your result\'s `assumptions[]`',
     '   so the user can review it at PR time. Do not invent scope beyond the issue.',
+    '   Only three things justify stopping instead: the scope itself is ambiguous (two readings ship different',
+    '   features), the only way forward is irreversible (data deletion, a migration that drops data, a public API',
+    '   break), or there is a data or security risk. Then do not guess and do not commit: return `success:false`',
+    '   with `needs_input` listing each question (one sentence, answerable alone, your recommended answer last',
+    '   in parentheses). The command parks the issue and asks the user once the batch is done.',
     '   Comment discipline: default to no comment, hard cap one line. The bar is',
     '   complexity, not decisions — comment only where a competent reader would MISREAD',
     '   the code without it (intricate control flow, a non-obvious algorithm), or to say',
@@ -211,7 +216,8 @@ function buildImplementPrompt(issue) {
       ? '- pr_title: "' + ref + ' <summary>"   ·   closing_keyword: "" (Jira closes via transition, not keywords)'
       : '- pr_title: "<PREFIX> #' + ref + ': <summary>"   ·   closing_keyword: "' + 'Fixes #' + ref + '" for a Bug, else "Closes #' + ref + '"',
     'Set `success:false` (with `block_reason`) if you could not implement or could not make tests pass — the',
-    'command will surface it and skip that issue\'s PR rather than open a broken one.',
+    'command will surface it and skip that issue\'s PR rather than open a broken one. When the block is a',
+    'question only the user can answer, put it in `needs_input` as well, so the command can ask it.',
   ].join('\n')
 }
 
@@ -233,6 +239,7 @@ const RESULT_SCHEMA = {
     pr_title: { type: 'string' },
     closing_keyword: { type: 'string' },
     block_reason: { type: 'string' },      // when success:false
+    needs_input: { type: 'array', items: { type: 'string' } },   // questions that parked the issue
   },
   required: ['ref', 'branch', 'success', 'summary'],
 }
@@ -291,6 +298,7 @@ const results = await boundedMap(
 const clean = results.filter(Boolean)
 const ok = clean.filter(r => r.success)
 const failed = clean.filter(r => !r.success)
-log('Implemented ' + ok.length + '/' + issues.length + ' successfully' + (failed.length ? ' · ' + failed.length + ' need attention: ' + failed.map(f => JSON.stringify(String(f.ref))).join(', ') : ''))
+const parked = failed.filter(r => Array.isArray(r.needs_input) && r.needs_input.length)
+log('Implemented ' + ok.length + '/' + issues.length + ' successfully' + (failed.length ? ' · ' + failed.length + ' need attention: ' + failed.map(f => JSON.stringify(String(f.ref))).join(', ') : '') + (parked.length ? ' · ' + parked.length + ' waiting for answers' : ''))
 
 return { defaultBranch, repoRoot, results: clean }
