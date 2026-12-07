@@ -270,9 +270,12 @@ differ in what reaches a validator, and a maintainer should not assume one scrip
 `review-aws-cost` has none of those three. Every finding is validated, whatever its severity, in batches of four in
 emission order — smaller than five because each cost verdict re-runs a Cost Explorer or CloudWatch query, and a larger
 batch starves the per-finding recompute budget that is the point of the phase. Its
-deduplication happens *after* the threshold instead: `collapseSharedBasis(findings)` groups kept findings by
-`cost_basis_ref`, keeps the one with the largest `verified_monthly_saving_usd`, records the others' ids in the winner's
-`double_counted_with`, and returns the losers as `collapsed`, so the same dollars are never summed twice into `totals`.
+deduplication happens *after* the threshold instead: `collapseSharedBasis(findings)` groups kept findings whose
+`cost_basis_ref` claims the same dollars (compared case-insensitively, with the trailing resource-id list treated as an
+unordered set, so the same `service|usage_type` with any shared resource id is one group), together with any two kept
+findings where one names the other in `double_counted_with`. Groups chain transitively. It keeps the one with the
+largest `verified_monthly_saving_usd`, records the others' ids in the winner's `double_counted_with`, and returns the
+losers as `collapsed`, so the same dollars are never summed twice into `totals`.
 The validator's `adjusted_monthly_saving_usd`, when present, replaces the analysis agent's own figure.
 
 The shared steps:
@@ -433,7 +436,7 @@ control; the keyword scan around it is a model obligation.
 | A dispatched agent is refused or crashes | An area goes unreviewed | `safeAgent` resolves `null`; the label is logged; the gap appears in `agents_failed` or as an `unverified` record — never as a pass |
 | The gating scout fails | Conditional agents would silently never run | `code-review-deep` aborts the run with `stack-scout-failed`, and `review-aws-cost` with `spend-scout-failed`, rather than continuing with a blank map |
 | Two findings or verdicts share an id | A verdict lands on the wrong finding | `joinVerdicts` marks the id ambiguous; every finding under it is reported unverified |
-| Two cost findings claim the same spend | The saving is summed twice | `collapseSharedBasis` keeps one finding per `cost_basis_ref` and returns the rest as `collapsed` |
+| Two cost findings claim the same spend | The saving is summed twice | `collapseSharedBasis` keeps one finding per group of overlapping `cost_basis_ref` values or mutual `double_counted_with` links and returns the rest as `collapsed` |
 | A verifier batch fails | A finding would vanish between phases | Findings with no verdict are routed to the appendix marked `unverified: no validator verdict returned` |
 | Fewer than two verification votes | A port would be scored on one opinion | `tallyVerdict` returns `null`; the file is counted in `unverified_files`, never `faithful` |
 | Injected content in a ref, path or fenced value | Command or prompt injection | Boundary validation rejects rather than repairs; fences strip their own delimiters |
