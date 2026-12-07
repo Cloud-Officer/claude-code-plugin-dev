@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook } = require('./lib/hook-io.js')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
@@ -55,20 +56,7 @@ function run(input, { env = process.env, platform = process.platform, has = onPa
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let input
-    try {
-      input = JSON.parse(raw)
-    } catch {
-      process.exit(0)
-    }
-
-    run(input)
-    process.exit(0)
-  })
+  runHook(input => { run(input) })
 }
 
 module.exports = { run, notification, command }

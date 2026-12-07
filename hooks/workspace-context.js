@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook, readJson, writePrivate, parseRemote } = require('./lib/hook-io.js')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -9,7 +10,6 @@ const { execFileSync } = require('node:child_process')
 
 const CATALOG = path.join(__dirname, 'references', 'cloud-officer-tools.md')
 const CONTEXT_PATH = 'claude/context.md'
-const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const MISS_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_TOTAL = 9500
@@ -27,30 +27,6 @@ function defaults() {
     git: (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim(),
     gh: apiPath => execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github.raw', apiPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000 }),
   }
-}
-
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-function writePrivate(file, data) {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(file, data, { mode: 0o600 })
-  } catch {
-    return false
-  }
-  return true
-}
-
-function parseRemote(url) {
-  const m = String(url || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
-  if (!m || !NAME.test(m[1]) || !NAME.test(m[2])) return null
-  return { owner: m[1], repo: m[2] }
 }
 
 function remoteOf(dir, deps) {
@@ -230,19 +206,7 @@ if (require.main === module) {
     process.exit(0)
   }
 
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let out
-    try {
-      out = decide(JSON.parse(raw))
-    } catch {
-      out = null
-    }
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, buildContext, parseRemote, orgContext, resolveWorkspace, childRepos }

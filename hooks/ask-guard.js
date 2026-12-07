@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook } = require('./lib/hook-io.js')
 const fs = require('node:fs')
 
 const MIN_TOOL_CALLS = 10
@@ -102,21 +103,7 @@ function decide(input, env = process.env, read = fs.readFileSync) {
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let input
-    try {
-      input = JSON.parse(raw)
-    } catch {
-      process.exit(0)
-    }
-
-    const out = decide(input)
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, asksInText, withoutCode, toolCallsThisTurn, isPrompt, MIN_TOOL_CALLS }

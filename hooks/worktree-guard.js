@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook, deny } = require('./lib/hook-io.js')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -119,31 +120,11 @@ function decide(input) {
   const bad = worktreeAddTargets(command).filter(({ target, gitDir }) => !isAllowed(target, gitDir, input.cwd, input.repoRoot))
   if (!bad.length) return null
 
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'git worktree add outside the repository is blocked (' + bad.map(b => b.target).join(', ') + '): it leaves folders next to the repo that nothing cleans up. Create the worktree inside the repo instead, at "$(git rev-parse --show-toplevel)/.claude/worktrees/<branch>" (or ".worktrees/<branch>" if the repo already uses that), or use the co-dev:work-issue skill, which manages worktrees for you.',
-    },
-  }
+  return deny('git worktree add outside the repository is blocked (' + bad.map(b => b.target).join(', ') + '): it leaves folders next to the repo that nothing cleans up. Create the worktree inside the repo instead, at "$(git rev-parse --show-toplevel)/.claude/worktrees/<branch>" (or ".worktrees/<branch>" if the repo already uses that), or use the co-dev:work-issue skill, which manages worktrees for you.')
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let input
-    try {
-      input = JSON.parse(raw)
-    } catch {
-      process.exit(0)
-    }
-
-    const out = decide(input)
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, worktreeAddTargets, isAllowed, tokenize, repoRoot }
