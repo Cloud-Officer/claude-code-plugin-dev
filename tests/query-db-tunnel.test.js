@@ -62,8 +62,22 @@ fs.writeFileSync(path.join(psBin, 'ssm-jump'), [
   'wait $!',
   ''
 ].join('\n'), { mode: 0o755 })
+// .NET derives Process.StartTime on Linux from a re-read boot time, so it differs by microseconds between pwsh processes.
+const psStableStartTime = [
+  'if ($IsLinux) {',
+  '  function global:Get-Process([int]$Id, $ErrorAction) {',
+  '    $p = Microsoft.PowerShell.Management\\Get-Process -Id $Id -ErrorAction SilentlyContinue',
+  '    $stat = if ($p) { Get-Content "/proc/$Id/stat" -Raw -ErrorAction SilentlyContinue }',
+  '    if (-not $stat) { return }',
+  '    $ticks = [long](-split $stat.Substring($stat.LastIndexOf(")") + 2))[19]',
+  '    $boot = [long](-split (Get-Content /proc/stat | Where-Object { $_ -like "btime *" }))[1]',
+  '    [pscustomobject]@{ Id = $Id; ProcessName = $p.ProcessName; StartTime = [DateTimeOffset]::FromUnixTimeMilliseconds($boot * 1000 + $ticks * 10).UtcDateTime }',
+  '  }',
+  '}'
+]
 fs.writeFileSync(psHarness, [
   'param([string]$Script, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)',
+  ...psStableStartTime,
   'if (-not $IsWindows) {',
   '  function global:Get-CimInstance([string]$ClassName, [string]$Filter) {',
   '    $parent = [int]($Filter -replace "^ParentProcessId=", "")',
@@ -90,7 +104,7 @@ const psEnv = {
   MYSQL_TUNNEL_RC: `ssm-jump --profile acme -a api-rc --forward db.example.com:6033:${PS_PORT}`
 }
 const runPs = (args, env = {}) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', psHarness, PS_SCRIPT, ...args], { encoding: 'utf8', env: { ...psEnv, ...env } })
-const psIdentity = (pid) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { try { "$($p.ProcessName) $($p.StartTime.ToUniversalTime().ToString('o'))" } catch { } }`], { encoding: 'utf8' }).stdout.trim()
+const psIdentity = (pid) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `${psStableStartTime.join('\n')}\n$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { try { "$($p.ProcessName) $($p.StartTime.ToUniversalTime().ToString('o'))" } catch { } }`], { encoding: 'utf8' }).stdout.trim()
 const writePsState = (label, content) => {
   fs.mkdirSync(psStateDir, { recursive: true })
   fs.writeFileSync(path.join(psStateDir, `${label}.pid`), content)
