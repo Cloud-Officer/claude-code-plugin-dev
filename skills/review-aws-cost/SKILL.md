@@ -211,7 +211,7 @@ The workflow runs in the background and notifies you on completion. It returns:
                  cost_basis_ref, iac_managed, iac_note, double_counted_with, agent,
                  confidence_score, confirmation_evidence, confidence_rationale } ],
   filtered:  [ ... same shape; survived validation below threshold, plus findings no verdict came back for ],
-  collapsed: [ ... same shape; kept findings whose cost_basis_ref another kept finding already claims with a larger saving ],
+  collapsed: [ ... same shape; kept findings whose cost_basis_ref overlaps, or whose double_counted_with links to, a kept finding with a larger saving ],
   positives: [ { area, text } ],             // area = the emitting agent's key, exactly as in agents_run
   counts:    { trend: {...}, storage: {...} },
   tables:    [ { area, title, columns, rows } ],
@@ -233,7 +233,7 @@ Operate on the workflow's return value, honouring its `data_notice` (see Data Bo
 - Every `kept` finding has a `confidence_score`.
 - The headline total equals `totals.verified_monthly_saving_usd` — the sum over `kept` findings of `verified_monthly_saving_usd`, which is the validator's recomputed figure where it differs from the agent's claim. **Never** add `filtered` or unverified findings into a total shown to the user.
 - Findings whose `verified_monthly_saving_usd` is null are counted separately as unquantified. Never present them as zero, and never impute a value.
-- The workflow already collapses `kept` findings that share a `cost_basis_ref` across agents and batches: only the largest claim stays in `kept` (and in the total), the others move to `collapsed`, and their ids are listed in the survivor's `double_counted_with`. Never add a `collapsed` finding back into the total; where a survivor's `double_counted_with` is non-empty, say which findings its money was also claimed by.
+- The workflow already collapses `kept` findings that claim the same dollars across agents and batches — a `cost_basis_ref` equal up to case, spacing and resource-id order, the same `service|usage_type` with an overlapping resource-id list, or a `double_counted_with` naming another kept finding: only the largest claim stays in `kept` (and in the total), the others move to `collapsed`, and their ids are listed in the survivor's `double_counted_with`. Never add a `collapsed` finding back into the total; where a survivor's `double_counted_with` is non-empty, say which findings its money was also claimed by.
 
 Then:
 

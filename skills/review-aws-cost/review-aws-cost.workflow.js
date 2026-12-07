@@ -99,23 +99,36 @@ function confirmedFinding(f, v, agentKey) {
 }
 
 function collapseSharedBasis(findings) {
+  const bases = findings.map(f => {
+    const parts = String(f.cost_basis_ref || '').toLowerCase().split('|').map(p => p.trim())
+    if (!parts.some(Boolean)) return null
+    if (parts.length < 3) return { prefix: parts.join('|'), ids: new Set() }
+    return { prefix: parts.slice(0, -1).join('|'), ids: new Set(parts[parts.length - 1].split(',').map(s => s.trim()).filter(Boolean)) }
+  })
+  const sameBasis = (a, b) => a && b && a.prefix === b.prefix && ((a.ids.size === 0 && b.ids.size === 0) || [...a.ids].some(id => b.ids.has(id)))
+  const root = findings.map((_, i) => i)
+  const find = i => (root[i] === i ? i : (root[i] = find(root[i])))
+  const link = (i, j) => { root[find(j)] = find(i) }
+  const byId = new Map()
+  findings.forEach((f, i) => byId.set(f.id, [...(byId.get(f.id) || []), i]))
+  findings.forEach((f, i) => {
+    for (let j = i + 1; j < findings.length; j++) if (sameBasis(bases[i], bases[j])) link(i, j)
+    for (const other of (f.double_counted_with || [])) for (const j of (byId.get(other) || [])) if (j !== i) link(i, j)
+  })
   const winners = new Map()
-  for (const f of findings) {
-    const ref = String(f.cost_basis_ref || '').trim()
-    if (!ref) continue
-    const best = winners.get(ref)
-    if (!best || (num(f.verified_monthly_saving_usd) ?? -Infinity) > (num(best.verified_monthly_saving_usd) ?? -Infinity)) winners.set(ref, f)
-  }
+  findings.forEach((f, i) => {
+    const best = winners.get(find(i))
+    if (!best || (num(f.verified_monthly_saving_usd) ?? -Infinity) > (num(best.verified_monthly_saving_usd) ?? -Infinity)) winners.set(find(i), f)
+  })
   const merged = new Map()
   const dropped = []
-  for (const f of findings) {
-    const ref = String(f.cost_basis_ref || '').trim()
-    const winner = ref ? winners.get(ref) : f
-    if (winner === f) continue
+  findings.forEach((f, i) => {
+    const winner = winners.get(find(i))
+    if (winner === f) return
     dropped.push(f)
     if (!merged.has(winner)) merged.set(winner, new Set(winner.double_counted_with || []))
     merged.get(winner).add(f.id)
-  }
+  })
   const kept = findings
     .filter(f => !dropped.includes(f))
     .map(f => (merged.has(f) ? { ...f, double_counted_with: [...merged.get(f)] } : f))
@@ -1168,7 +1181,7 @@ for (const item of reviewed.filter(Boolean)) {
 }
 
 const { kept, dropped: collapsed } = collapseSharedBasis(confirmed.filter(f => keepFinding(f.severity, f.confidence_score)))
-if (collapsed.length) log('Collapsed ' + collapsed.length + ' kept finding(s) that claimed an already-counted cost_basis_ref: ' + collapsed.map(f => f.id).join(', '))
+if (collapsed.length) log('Collapsed ' + collapsed.length + ' kept finding(s) whose dollars a larger kept finding already claims: ' + collapsed.map(f => f.id).join(', '))
 const filtered = confirmed.filter(f => !keepFinding(f.severity, f.confidence_score)).concat(unverified)
 
 const totalMonthly = kept.reduce((s, f) => s + (num(f.verified_monthly_saving_usd) || 0), 0)

@@ -101,12 +101,74 @@ describe('review-aws-cost helpers', () => {
   })
 
   it('collapseSharedBasis leaves findings with no or distinct cost_basis_ref untouched', () => {
-    const kept = [finding('A-001', '', 10), finding('B-001', undefined, 20), finding('C-001', 'x', 30), finding('D-001', 'y', 40)]
+    const kept = [finding('A-001', '', 10), finding('B-001', undefined, 20), finding('C-001', 'x', 30), finding('D-001', 'y', 40), finding('E-001', 'z', 5, ['E-001'])]
     const { kept: out, dropped } = collapseSharedBasis(kept)
 
     assert.deepEqual(out, kept)
     assert.deepEqual(dropped, [])
     assert.deepEqual(collapseSharedBasis([]), { kept: [], dropped: [] })
+  })
+
+  it('collapseSharedBasis treats refs differing only in case, spacing and resource-id order as the same dollars', () => {
+    const { kept: out, dropped } = collapseSharedBasis([
+      finding('CMP-001', 'EC2|BoxUsage|i-1,i-2', 300),
+      finding('TRD-001', ' ec2 | boxusage | i-2, i-1 ', 450),
+    ])
+
+    assert.deepEqual(out.map(f => f.id), ['TRD-001'])
+    assert.deepEqual(out[0].double_counted_with, ['CMP-001'])
+    assert.deepEqual(dropped.map(f => f.id), ['CMP-001'])
+    assert.equal(total(out), 450)
+  })
+
+  it('collapseSharedBasis merges claims whose resource-id sets overlap on the same service and usage type', () => {
+    const { kept: out, dropped } = collapseSharedBasis([
+      finding('CMP-001', 'EC2|BoxUsage|i-1,i-2', 300),
+      finding('TRD-001', 'EC2|BoxUsage|i-1,i-2,i-3', 250),
+      finding('CMP-002', 'EC2|BoxUsage|i-9', 80),
+      finding('CMP-003', 'EC2|EBS:VolumeUsage|i-1', 20),
+    ])
+
+    assert.deepEqual(out.map(f => f.id), ['CMP-001', 'CMP-002', 'CMP-003'])
+    assert.deepEqual(dropped.map(f => f.id), ['TRD-001'])
+    assert.equal(total(out), 400)
+  })
+
+  it('collapseSharedBasis chains overlaps so one resource never counts twice through a third claim', () => {
+    const { kept: out } = collapseSharedBasis([
+      finding('A-001', 'EC2|BoxUsage|i-1', 100),
+      finding('B-001', 'EC2|BoxUsage|i-1,i-2', 90),
+      finding('C-001', 'EC2|BoxUsage|i-2', 120),
+    ])
+
+    assert.deepEqual(out.map(f => f.id), ['C-001'])
+    assert.deepEqual(out[0].double_counted_with, ['A-001', 'B-001'])
+  })
+
+  it('collapseSharedBasis counts only the larger of two kept findings that name each other in double_counted_with', () => {
+    const { kept: out, dropped } = collapseSharedBasis([
+      finding('CMP-001', 'EC2|BoxUsage|i-1', 300, ['TRD-004']),
+      finding('TRD-004', 'CE|Trend|ec2-growth', 350),
+      finding('STO-001', 'S3|TimedStorage|b-1', 40, ['GONE-001']),
+    ])
+
+    assert.deepEqual(out.map(f => f.id), ['TRD-004', 'STO-001'])
+    assert.deepEqual(out[0].double_counted_with, ['CMP-001'])
+    assert.deepEqual(out[1].double_counted_with, ['GONE-001'])
+    assert.deepEqual(dropped.map(f => f.id), ['CMP-001'])
+    assert.equal(total(out), 390)
+  })
+
+  it('collapseSharedBasis keeps refs with no resource ids apart unless the whole ref matches', () => {
+    const { kept: out } = collapseSharedBasis([
+      finding('A-001', 'Support|Business', 100),
+      finding('B-001', 'support|business', 60),
+      finding('C-001', 'Support|Business|', 30),
+      finding('D-001', 'Support|Business|acct-1', 20),
+    ])
+
+    assert.deepEqual(out.map(f => f.id), ['A-001', 'D-001'])
+    assert.deepEqual(out[0].double_counted_with, ['B-001', 'C-001'])
   })
 })
 
