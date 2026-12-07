@@ -176,12 +176,14 @@ function extract(env, messages, { to, since }) {
   return null
 }
 
-function rewrite(env, link) {
+function rewrite(env, link, platform) {
+  if (platform !== undefined && !['ios', 'android', 'web'].includes(platform)) fail('--platform must be ios, android or web')
+  const rules = (platform && env['PROOF_LINK_REWRITE_' + platform.toUpperCase()]) ?? env.PROOF_LINK_REWRITE
   const value = String(link ?? '')
   if (!value || /[\s"'`<>\\]/.test(value)) fail('the link has characters a link cannot have')
 
   let out = value
-  for (const rule of String(env.PROOF_LINK_REWRITE ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
+  for (const rule of String(rules ?? '').split(',').map(s => s.trim()).filter(Boolean)) {
     const at = rule.indexOf('=>')
     if (at < 1) fail('PROOF_LINK_REWRITE rule ' + JSON.stringify(rule) + ' is not from=>to')
     const from = rule.slice(0, at)
@@ -367,7 +369,7 @@ async function main(argv, rawEnv = process.env) {
     }
     case 'account': return { email: account(env, f._[0]) }
     case 'extract': return extract(env, readStdin(), { to: f.to, since: f.since }) ?? { code: null, link: null }
-    case 'rewrite': return { link: rewrite(env, f._[0]) }
+    case 'rewrite': return { link: rewrite(env, f._[0], f.platform === true ? undefined : f.platform) }
     case 'lock': {
       const email = account(env, f.plan)
       if (f._[0] === 'release') {

@@ -218,3 +218,11 @@ test('never runs against production', () => {
   assert.throws(() => proof.rewrite(env, 'https://acme.compliance.cloudofficer.ca/login'), /PROOF_FORBIDDEN_HOSTS/)
   assert.strictEqual(proof.forbidden(env, 'https://notcompliance.cloudofficer.ca'), false)
 })
+
+test('a platform rewrite applies to that platform only', () => {
+  const env = { PROOF_LINK_REWRITE_WEB: 'https://rc.example.com/=>http://localhost:3000/' }
+  assert.strictEqual(proof.rewrite(env, 'https://rc.example.com/en/magic-link/sign-in?t=1', 'web'), 'http://localhost:3000/en/magic-link/sign-in?t=1')
+  assert.strictEqual(proof.rewrite(env, 'https://rc.example.com/en/magic-link/sign-in?t=1', 'ios'), 'https://rc.example.com/en/magic-link/sign-in?t=1')
+  assert.strictEqual(proof.rewrite({ ...env, PROOF_LINK_REWRITE: 'https://rc.example.com/=>app://' }, 'https://rc.example.com/x', 'android'), 'app://x')
+  assert.throws(() => proof.rewrite(env, 'https://rc.example.com/x', 'tv'), /--platform/)
+})

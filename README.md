@@ -1149,7 +1149,7 @@ When a `work-issue` change touches UI code, it can run the fixed app against a t
 | `PROOF_WEB_START`, `PROOF_WEB_URL` | `npm run dev:rc`, `http://localhost:5173` | Web app run against RC (or only `PROOF_WEB_URL` for a deployed RC site) |
 | `PROOF_CODE_PATTERN` | `\b(\d{6})\b` (default) | How to find the login code in the email |
 | `PROOF_LINK_PATTERN` | an `https://` or app-scheme link (default) | How to find the login link in the email |
-| `PROOF_LINK_REWRITE` | `https://app.example.com/=>myapp-rc://` | Rewrites the email's link so it opens the RC app or site; comma-separated `from=>to` rules |
+| `PROOF_LINK_REWRITE` | `https://app.example.com/=>myapp-rc://` | Rewrites the email's link so it opens the RC app or site; comma-separated `from=>to` rules. `PROOF_LINK_REWRITE_WEB` (or `_IOS`, `_ANDROID`) applies to that platform only, so one workspace `.envrc` can serve every app |
 
 For a password login, the password and the current TOTP code come from 1Password at the moment they are typed; on iOS the password goes through the simulator's pasteboard so it never appears in the conversation. For a passwordless login, Claude asks the app for a login email, reads the QA mailbox through the email MCP configured in your environment (only mail to that account received after the request), types the code, or opens the rewritten link when the screen has no code field. A per-account lock keeps parallel runs from using each other's codes, and codes and links are never written to the PR, the issue or the logs. It captures one screen per acceptance criterion (before and after for a bug), shrinks each to a 1x PNG of about 150 KB, and records an optional short flow (MP4 on Jira, GIF on GitHub).
 
