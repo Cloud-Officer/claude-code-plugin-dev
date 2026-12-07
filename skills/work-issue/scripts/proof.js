@@ -18,11 +18,51 @@ const DEFAULT_CODE = '\\b(\\d{6})\\b'
 const DEFAULT_LINK = '(https?://[^\\s<>"\')\\]]+|[a-z][a-z0-9+.-]*://[^\\s<>"\')\\]]+)'
 const LOCK_STALE_MS = 10 * 60 * 1000
 const BRANCH = 'pr-proof'
+const LOGINS = ['email', 'email-code', 'email-link', 'password', 'password+totp']
+const PROD = /^prod(uction)?$/i
+const OP_REF = /^op:\/\/[^\n\r\t"'`$\\|&<>;]+$/
 
 function fail(message) {
   const error = new Error(message)
   error.userFacing = true
   throw error
+}
+
+function suffix(name) {
+  return String(name).toUpperCase().replace(/-/g, '_')
+}
+
+function profiles(env) {
+  return String(env.PROOF_PROFILES ?? '').split(',').map(s => s.trim()).filter(Boolean)
+}
+
+function scoped(env, profile) {
+  if (profile === undefined || profile === null || profile === true) {
+    if (profiles(env).length) fail('this repository has profiles (' + profiles(env).join(', ') + '): pass --profile <name>')
+    return env
+  }
+  if (!PLAN.test(String(profile)) || !profiles(env).includes(profile)) fail('profile ' + JSON.stringify(profile) + ' is not in PROOF_PROFILES')
+  const tail = '_' + suffix(profile)
+  const out = { ...env }
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith('PROOF_') && key.endsWith(tail)) out[key.slice(0, -tail.length)] = value
+  }
+  return out
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+function forbidden(env, url) {
+  const host = hostOf(url)
+  if (!host) return false
+  return String(env.PROOF_FORBIDDEN_HOSTS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+    .some(f => host === f || host.endsWith('.' + f))
 }
 
 function platforms(env) {
@@ -44,16 +84,53 @@ function parseAccounts(value) {
   return accounts
 }
 
-function config(env) {
+function loginOf(env) {
+  const login = env.PROOF_LOGIN || 'email'
+  if (!LOGINS.includes(login)) fail('PROOF_LOGIN must be one of ' + LOGINS.join(', '))
+  return login
+}
+
+function config(rawEnv, profile) {
+  if (profile === undefined && profiles(rawEnv).length) {
+    const each = profiles(rawEnv).map(name => ({ profile: name, ...config(rawEnv, name) }))
+    return { enabled: each.some(p => p.enabled), profiles: each }
+  }
+  const env = profile === undefined ? rawEnv : scoped(rawEnv, profile)
   const p = platforms(env)
   const missing = []
+  const refused = []
   if (!env.PROOF_BACKEND) missing.push('PROOF_BACKEND')
   if (!p.ios && !p.android && !p.web) missing.push('PROOF_IOS_SCHEME, PROOF_ANDROID_VARIANT or PROOF_WEB_URL')
   if (!env.PROOF_ACCOUNTS) missing.push('PROOF_ACCOUNTS')
+  if (PROD.test(String(env.PROOF_BACKEND ?? ''))) refused.push('PROOF_BACKEND is production')
+  if (p.web && forbidden(env, p.web.url)) refused.push('PROOF_WEB_URL is on a host in PROOF_FORBIDDEN_HOSTS')
 
+  const login = loginOf(env)
   let accounts = {}
   if (env.PROOF_ACCOUNTS) accounts = parseAccounts(env.PROOF_ACCOUNTS)
-  return { enabled: missing.length === 0, missing, backend: env.PROOF_BACKEND || null, platforms: p, plans: Object.keys(accounts) }
+  for (const name of Object.keys(accounts)) {
+    if (login.startsWith('password') && !env['PROOF_PASSWORD_' + suffix(name)]) missing.push('PROOF_PASSWORD_' + suffix(name))
+    if (login === 'password+totp' && !env['PROOF_TOTP_' + suffix(name)]) missing.push('PROOF_TOTP_' + suffix(name))
+  }
+  return { enabled: missing.length === 0 && refused.length === 0, missing, refused, backend: env.PROOF_BACKEND || null, login, platforms: p, plans: Object.keys(accounts) }
+}
+
+function secret(env, name, kind, { run = spawnSync } = {}) {
+  if (!PLAN.test(String(name))) fail('account ' + JSON.stringify(name) + ' is not an account name')
+  if (kind !== 'password' && kind !== 'otp') fail('secret kind must be password or otp')
+  const key = (kind === 'password' ? 'PROOF_PASSWORD_' : 'PROOF_TOTP_') + suffix(name)
+  const ref = String(env[key] ?? '')
+  if (!ref) fail(key + ' is not set')
+  if (!OP_REF.test(ref)) fail(key + ' must be a 1Password op:// reference')
+  const target = kind === 'otp' && !/[?&]attribute=otp\b/.test(ref) ? ref + (ref.includes('?') ? '&' : '?') + 'attribute=otp' : ref
+  const out = run('op', ['read', '--no-newline', target], { encoding: 'utf8', timeout: 30000 })
+  if (out.status !== 0 || !String(out.stdout ?? '')) fail('op read failed for ' + key + ' (is 1Password unlocked?)')
+  return String(out.stdout)
+}
+
+function toIosPasteboard(value, { run = spawnSync } = {}) {
+  const out = run('xcrun', ['simctl', 'pbcopy', 'booted'], { input: value, timeout: 15000 })
+  if (out.status !== 0) fail('xcrun simctl pbcopy failed (is a simulator booted?)')
 }
 
 function account(env, plan) {
@@ -114,6 +191,7 @@ function rewrite(env, link) {
     }
   }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(out) || /^(javascript|data|file):/i.test(out)) fail('the rewritten link is not an app or web link')
+  if (forbidden(env, out)) fail('the rewritten link points at a host in PROOF_FORBIDDEN_HOSTS')
   return out
 }
 
@@ -272,11 +350,21 @@ function readStdin() {
   }
 }
 
-async function main(argv, env = process.env) {
+async function main(argv, rawEnv = process.env) {
   const [command, ...rest] = argv
   const f = flags(rest)
+  if (command === 'config') return config(rawEnv, f.profile === true ? undefined : f.profile)
+  const env = ['account', 'extract', 'rewrite', 'lock', 'secret'].includes(command) ? scoped(rawEnv, f.profile) : rawEnv
   switch (command) {
-    case 'config': return config(env)
+    case 'secret': {
+      const value = secret(env, f._[0], f._[1])
+      if (f.into === 'ios-pasteboard') {
+        toIosPasteboard(value)
+        return { copied: true }
+      }
+      if (f.into !== undefined) fail('--into only accepts ios-pasteboard')
+      return { value }
+    }
     case 'account': return { email: account(env, f._[0]) }
     case 'extract': return extract(env, readStdin(), { to: f.to, since: f.since }) ?? { code: null, link: null }
     case 'rewrite': return { link: rewrite(env, f._[0]) }
@@ -297,7 +385,7 @@ async function main(argv, env = process.env) {
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
-    default: return fail('usage: proof.js config | account <plan> | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | account <plan> | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
   }
 }
 
@@ -310,4 +398,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { config, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { config, scoped, forbidden, secret, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }

@@ -168,3 +168,53 @@ test('the CLI prints JSON and exits 1 with a message on bad input', () => {
   assert.strictEqual(bad.status, 1)
   assert.match(bad.stderr, /^proof: /)
 })
+
+const INNODEM = {
+  PROOF_BACKEND: 'beta',
+  PROOF_LOGIN: 'password',
+  PROOF_PROFILES: 'clinic,etna-ms',
+  PROOF_IOS_DEVICE: 'iPad Pro 13-inch (M5)',
+  PROOF_IOS_SCHEME_CLINIC: 'ETNA_UPN_Beta',
+  PROOF_ACCOUNTS_CLINIC: 'clinician=qa+clinic@example.com',
+  PROOF_PASSWORD_CLINICIAN_CLINIC: 'op://QA/clinic/password',
+  PROOF_IOS_SCHEME_ETNA_MS: 'ETNA_MS',
+  PROOF_ACCOUNTS_ETNA_MS: 'clinician=qa+ms@example.com',
+}
+
+test('profiles give one app its own scheme, accounts and secrets', () => {
+  const all = proof.config(INNODEM)
+  assert.deepStrictEqual(all.profiles.map(p => [p.profile, p.platforms.ios.scheme, p.enabled]), [['clinic', 'ETNA_UPN_Beta', true], ['etna-ms', 'ETNA_MS', false]])
+  assert.deepStrictEqual(all.profiles[1].missing, ['PROOF_PASSWORD_CLINICIAN'])
+  assert.strictEqual(all.enabled, true)
+  assert.strictEqual(proof.account(proof.scoped(INNODEM, 'etna-ms'), 'clinician'), 'qa+ms@example.com')
+  assert.strictEqual(proof.scoped(INNODEM, 'clinic').PROOF_IOS_DEVICE, 'iPad Pro 13-inch (M5)')
+  assert.throws(() => proof.scoped(INNODEM, undefined), /pass --profile/)
+  assert.throws(() => proof.scoped(INNODEM, 'pigio'), /not in PROOF_PROFILES/)
+})
+
+test('password and TOTP logins require a 1Password reference per account', () => {
+  const env = { PROOF_BACKEND: 'local-dev', PROOF_LOGIN: 'password+totp', PROOF_WEB_URL: 'http://demo.lvh.me:3000', PROOF_ACCOUNTS: 'user=qa@example.com', PROOF_PASSWORD_USER: 'op://QA/compliance-user/password' }
+  assert.deepStrictEqual(proof.config(env).missing, ['PROOF_TOTP_USER'])
+  assert.throws(() => proof.config({ ...env, PROOF_LOGIN: 'sms' }), /PROOF_LOGIN must be one of/)
+
+  const calls = []
+  const run = (bin, args) => { calls.push([bin, args]); return { status: 0, stdout: '123456' } }
+  const full = { ...env, PROOF_TOTP_USER: 'op://QA/compliance-user/one-time password' }
+  assert.strictEqual(proof.secret(full, 'user', 'otp', { run }), '123456')
+  assert.deepStrictEqual(calls[0], ['op', ['read', '--no-newline', 'op://QA/compliance-user/one-time password?attribute=otp']])
+  proof.secret(full, 'user', 'password', { run })
+  assert.deepStrictEqual(calls[1][1][2], 'op://QA/compliance-user/password')
+
+  assert.throws(() => proof.secret({ PROOF_PASSWORD_USER: 'hunter2' }, 'user', 'password', { run }), /op:\/\/ reference/)
+  assert.throws(() => proof.secret({ PROOF_PASSWORD_USER: 'op://x/y;rm -rf ~' }, 'user', 'password', { run }), /op:\/\/ reference/)
+  assert.throws(() => proof.secret(full, 'user', 'password', { run: () => ({ status: 1, stdout: '' }) }), /1Password unlocked/)
+})
+
+test('never runs against production', () => {
+  const env = { PROOF_BACKEND: 'local-dev', PROOF_WEB_URL: 'https://acme.compliance.cloudofficer.ca', PROOF_ACCOUNTS: 'user=qa@example.com', PROOF_FORBIDDEN_HOSTS: 'compliance.cloudofficer.ca' }
+  assert.deepStrictEqual(proof.config(env).refused, ['PROOF_WEB_URL is on a host in PROOF_FORBIDDEN_HOSTS'])
+  assert.strictEqual(proof.config(env).enabled, false)
+  assert.deepStrictEqual(proof.config({ ...env, PROOF_WEB_URL: 'http://demo.lvh.me:3000', PROOF_BACKEND: 'Production' }).refused, ['PROOF_BACKEND is production'])
+  assert.throws(() => proof.rewrite(env, 'https://acme.compliance.cloudofficer.ca/login'), /PROOF_FORBIDDEN_HOSTS/)
+  assert.strictEqual(proof.forbidden(env, 'https://notcompliance.cloudofficer.ca'), false)
+})

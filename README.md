@@ -1134,12 +1134,16 @@ Gradle, Xcode and Swift projects get 1.5 times as long, and a run that captures 
 
 ### Visual proof of frontend changes
 
-When a `work-issue` change touches UI code, it can run the fixed app against your RC backend and attach the screens to the issue, so reviewers and testers look at them instead of running the build themselves. It is on in a repository whose `.envrc` sets the `PROOF_*` variables below; anywhere else the PR body says it was skipped.
+When a `work-issue` change touches UI code, it can run the fixed app against a test backend (RC, beta or a local dev server, never production) and attach the screens to the issue, so reviewers and testers look at them instead of running the build themselves. It is on in a repository whose `.envrc` sets the `PROOF_*` variables below; anywhere else the PR body says it was skipped.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
-| `PROOF_BACKEND` | `rc` | Label of the backend the screens were taken against |
-| `PROOF_ACCOUNTS` | `free=qa+free@example.com,paid=qa+paid@example.com` | One test account per plan; Claude picks the plan(s) the issue concerns |
+| `PROOF_BACKEND` | `rc`, `beta`, `local-dev` | Label of the backend the screens were taken against; `prod`/`production` is refused |
+| `PROOF_FORBIDDEN_HOSTS` | `compliance.cloudofficer.ca` | Hosts (and their subdomains) a proof must never open, for example production |
+| `PROOF_LOGIN` | `email` (default), `email-code`, `email-link`, `password`, `password+totp` | How the test accounts sign in |
+| `PROOF_ACCOUNTS` | `free=qa+free@example.com,paid=qa+paid@example.com` | One test account per plan or role; Claude picks the one(s) the issue concerns |
+| `PROOF_PASSWORD_<ACCOUNT>`, `PROOF_TOTP_<ACCOUNT>` | `op://QA/app-user/password`, `op://QA/app-user/one-time password` | For password logins: 1Password references only, read with `op read` (the TOTP through `?attribute=otp`) |
+| `PROOF_PROFILES` | `clinic,etna-ms` | Several apps in one repository; any variable suffixed `_<PROFILE>` (`PROOF_IOS_SCHEME_ETNA_MS`) applies to that app only |
 | `PROOF_IOS_SCHEME`, `PROOF_IOS_CONFIG`, `PROOF_IOS_DEVICE` | `App`, `Debug-RC`, `iPhone 16` | iOS build pointed at RC, on a fixed simulator |
 | `PROOF_ANDROID_VARIANT`, `PROOF_ANDROID_AVD` | `rcDebug`, `Pixel_8` | Android variant pointed at RC, on a fixed emulator |
 | `PROOF_WEB_START`, `PROOF_WEB_URL` | `npm run dev:rc`, `http://localhost:5173` | Web app run against RC (or only `PROOF_WEB_URL` for a deployed RC site) |
@@ -1147,9 +1151,9 @@ When a `work-issue` change touches UI code, it can run the fixed app against you
 | `PROOF_LINK_PATTERN` | an `https://` or app-scheme link (default) | How to find the login link in the email |
 | `PROOF_LINK_REWRITE` | `https://app.example.com/=>myapp-rc://` | Rewrites the email's link so it opens the RC app or site; comma-separated `from=>to` rules |
 
-Login is passwordless. Claude asks the app for a login email, reads the QA mailbox through the email MCP configured in your environment (only mail to that account received after the request), types the code, or opens the rewritten link when the screen has no code field. A per-account lock keeps parallel runs from using each other's codes, and codes and links are never written to the PR, the issue or the logs. It captures one screen per acceptance criterion (before and after for a bug), shrinks each to a 1x PNG of about 150 KB, and records an optional short flow (MP4 on Jira, GIF on GitHub).
+For a password login, the password and the current TOTP code come from 1Password at the moment they are typed; on iOS the password goes through the simulator's pasteboard so it never appears in the conversation. For a passwordless login, Claude asks the app for a login email, reads the QA mailbox through the email MCP configured in your environment (only mail to that account received after the request), types the code, or opens the rewritten link when the screen has no code field. A per-account lock keeps parallel runs from using each other's codes, and codes and links are never written to the PR, the issue or the logs. It captures one screen per acceptance criterion (before and after for a bug), shrinks each to a 1x PNG of about 150 KB, and records an optional short flow (MP4 on Jira, GIF on GitHub).
 
-The screens go on the issue, in the QA checklist comment, not on the PR: as native attachments on Jira, and on GitHub (which has no upload API) as files on an orphan `pr-proof` branch, pinned to the commit that holds them. The PR body gets one line linking there, marked out of date when commits are pushed after the capture. A failed proof never blocks the PR. RC must hold test data only, since the screens are stored in Jira or GitHub; Claude drops any screen that shows what looks like another person's data. The helper is `skills/work-issue/scripts/proof.js`.
+The screens go on the issue, in the QA checklist comment, not on the PR: as native attachments on Jira, and on GitHub (which has no upload API) as files on an orphan `pr-proof` branch, pinned to the commit that holds them. The PR body gets one line linking there, marked out of date when commits are pushed after the capture. A failed proof never blocks the PR. The test backend must hold test data only, since the screens are stored in Jira or GitHub; Claude drops any screen that shows what looks like another person's data. The helper is `skills/work-issue/scripts/proof.js`.
 
 ### Email guard hook
 
