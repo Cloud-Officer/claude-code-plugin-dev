@@ -5,6 +5,14 @@ export type RunAgent = {
   step: string
   status: 'running' | 'done' | 'failed' | 'stopped'
   pr: string | null
+  refs?: string[]
+  phase?: string
+  startedAt?: number
+  endedAt?: number | null
+  edits?: number
+  tests?: number
+  outcome?: string | null
+  prs?: string[]
 }
 
 export type Run = {

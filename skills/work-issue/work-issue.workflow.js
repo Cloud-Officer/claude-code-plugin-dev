@@ -152,7 +152,10 @@ function buildImplementPrompt(issue) {
     '   coverage: meet statement >= 80% with a table row per branch. Swift and Rust report',
     '   region/line: treat region as branch and say so. Where a metric is unavailable,',
     '   say so rather than implying it was met. Report the real numbers.',
-    '   - For a Bug, the regression test must FAIL before the fix and PASS after.',
+    '   - For a Bug, the regression test must FAIL before the fix and PASS after. Run both checks with the',
+    '     narrowest command the runner allows — the one test file or class (`--tests <Class>` and `--offline`',
+    '     for Gradle, `-only-testing:<Target>/<Class>` for xcodebuild), with no lint and no full build step.',
+    '   - Gradle: pass `--build-cache` to every task so outputs built by other worktrees are reused.',
     '   - Run the narrow suite for the touched area. Capture the runner\'s OWN pass marker (e.g. `0 failures`,',
     '     `N passed`, `ok`, `** TEST SUCCEEDED **`) into `test_status` — never paraphrase "tests pass".',
     '   - Every test, lint or build command has a hard limit and keeps its output:',
@@ -161,6 +164,7 @@ function buildImplementPrompt(issue) {
     '     Read the saved log instead of running again; run again only after a file changed.',
     '     rc=124 or rc=137 means the limit killed it: never state a cause you did not check.',
     '   - Never run the full suite when the repository has CI tests. Run the linters once, and again only after a fix.',
+    '     Where a linter takes paths, pass only the files this issue changed instead of linting the whole project.',
     '   - When a hook reports the time budget warning or no progress: no more full suites or repeat lint runs.',
     '     When it reports the budget reached: if the targeted tests pass, commit and return, listing in `assumptions[]`',
     '     what you did not run; if not, return `success:false` with `block_reason`. The tests gate is never waived.',
@@ -249,6 +253,44 @@ const RESULT_SCHEMA = {
   required: ['ref', 'branch', 'success', 'summary'],
 }
 
+const LANE_SCHEMA = {
+  type: 'object',
+  additionalProperties: true,
+  properties: { results: { type: 'array', items: RESULT_SCHEMA } },
+  required: ['results'],
+}
+
+function planLanes(list, limit) {
+  if (list.length <= limit) return list.map(issue => [issue])
+
+  const solo = list.filter(issue => issue.solo === true).map(issue => [issue])
+  const shared = list.filter(issue => issue.solo !== true)
+  const lanes = Array.from({ length: Math.min(Math.max(1, limit - solo.length), shared.length) }, () => [])
+
+  shared.forEach((issue, i) => lanes[i % lanes.length].push(issue))
+
+  return [...lanes, ...solo]
+}
+
+function buildLanePrompt(lane) {
+  return [
+    'You are implementing ' + lane.length + ' issues of the same repository, one after another, inside ONE isolated git',
+    'worktree, so the build output stays warm between them. Other agents work other issues in their own worktrees.',
+    '',
+    '## Lane rules (they take precedence over the single-issue sections below where they differ)',
+    '- Take the issues in the order below. Finish one (committed, or given up) before starting the next.',
+    '- Each issue gets its own branch created fresh from origin/' + defaultBranch + ' (its step 2), its own tests and its',
+    '  own single commit. Never base one issue\'s branch on another\'s, and never carry a change from one to the next.',
+    '- Between issues, after the commit or when giving one up, run `git reset --hard && git clean -fd` before the next',
+    '  `git checkout -b`. Never add `-x` to `git clean`: it deletes the ignored build folders that keep the build warm.',
+    '- A blocked issue never stops the lane: record it with `success:false` and its `block_reason`, then go on.',
+    '- Run any project-wide lint at most once for the whole lane; for each issue, lint only the files it changed.',
+    '- Return `results`: one entry per issue, in this order, with the fields each section asks for.',
+    '',
+    ...lane.flatMap((issue, i) => ['### Issue ' + (i + 1) + ' of ' + lane.length + ': ' + String(issue.ref), '', buildImplementPrompt(issue), '']),
+  ].join('\n')
+}
+
 const safeAgent = (p, o) => agent(p, o).catch(e => { log('WARNING: agent ' + o.label + ' failed: ' + e); return null })
 
 phase('Implement')
@@ -271,34 +313,51 @@ async function boundedMap(items, limit, fn) {
   return out
 }
 
-// Refs are not validated until buildImplementPrompt, so quote them.
-log('Implementing ' + issues.length + ' issues, at most ' + maxParallel + ' at a time, each in its own git worktree: ' + issues.map(i => JSON.stringify(String(i.ref))).join(', '))
-
-const results = await boundedMap(
-  issues,
-  maxParallel,
-  (issue) => {
-    let prompt
-    try {
-      prompt = buildImplementPrompt(issue)
-    } catch (e) {
-      log('Skipping one issue — ' + e.message)
-      return { ref: issue.ref, tracker: issue.tracker, branch: '', success: false, summary: '', block_reason: e.message }
-    }
-
-    return safeAgent(prompt, {
-      label: 'impl:' + issue.ref,
-      phase: 'Implement',
-      schema: RESULT_SCHEMA,
-      agentType: 'general-purpose',
-      isolation: 'worktree',
-    }).then(r => {
-      if (!r) return { ref: issue.ref, tracker: issue.tracker, branch: branchName(issue), success: false, summary: '', block_reason: 'agent did not return a result (skipped or errored)' }
-      // Caller-validated identity fields always win — an agent return never overwrites them.
-      return { ...r, ref: issue.ref, tracker: issue.tracker, branch: branchName(issue) }
-    })
+const rejected = []
+const valid = issues.filter(issue => {
+  try {
+    branchName(issue)
+    return true
+  } catch (e) {
+    log('Skipping one issue — ' + e.message)
+    rejected.push([issue, { ref: issue.ref, tracker: issue.tracker, branch: '', success: false, summary: '', block_reason: e.message }])
+    return false
   }
-)
+})
+const lanes = planLanes(valid, maxParallel)
+
+function missing(issue, reason) {
+  return { ref: issue.ref, tracker: issue.tracker, branch: branchName(issue), success: false, summary: '', block_reason: reason }
+}
+
+// Caller-validated identity fields always win — an agent return never overwrites them.
+function own(issue, r) {
+  return { ...r, ref: issue.ref, tracker: issue.tracker, branch: branchName(issue) }
+}
+
+async function runLane(lane) {
+  const options = { phase: 'Implement', agentType: 'general-purpose', isolation: 'worktree' }
+
+  if (lane.length === 1) {
+    const r = await safeAgent(buildImplementPrompt(lane[0]), { ...options, label: 'impl:' + lane[0].ref, schema: RESULT_SCHEMA })
+    return [[lane[0], r ? own(lane[0], r) : missing(lane[0], 'agent did not return a result (skipped or errored)')]]
+  }
+
+  const r = await safeAgent(buildLanePrompt(lane), { ...options, label: 'impl:' + lane.map(issue => issue.ref).join('+'), schema: LANE_SCHEMA })
+  const returned = Array.isArray(r?.results) ? r.results : []
+
+  return lane.map(issue => {
+    const found = returned.find(one => String(one?.ref) === String(issue.ref))
+    return [issue, found ? own(issue, found) : missing(issue, 'lane agent returned no result for this issue')]
+  })
+}
+
+// Refs are quoted because they reach the log before any agent sees them.
+log('Implementing ' + valid.length + ' issues in ' + lanes.length + ' worktrees, at most ' + maxParallel + ' at a time: ' + lanes.map(lane => lane.map(i => JSON.stringify(String(i.ref))).join('+')).join(', '))
+
+const results = [...rejected, ...(await boundedMap(lanes, maxParallel, runLane)).flat()]
+  .sort((a, b) => issues.indexOf(a[0]) - issues.indexOf(b[0]))
+  .map(pair => pair[1])
 
 const clean = results.filter(Boolean)
 const ok = clean.filter(r => r.success)

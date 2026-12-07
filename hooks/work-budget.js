@@ -24,6 +24,7 @@ const VERIFY_RATIO = 3
 const MAX_FAILURES = 3
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
 const WAITING_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
+const NEW_BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c)\s/
 const MOBILE_FILE = /^(?:gradlew|settings\.gradle(?:\.kts)?|Package\.swift|.*\.xcodeproj|.*\.xcworkspace)$/
 
 function defaults() {
@@ -70,6 +71,18 @@ function clear(input, deps) {
     const file = path.join(deps.stateDir, name)
     const expired = deps.now - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? deps.now) > STATE_TTL_MS
     if (expired || name.startsWith(String(input.session_id) + '.')) fs.rmSync(file, { force: true })
+  }
+}
+
+function clearAgents(input, deps) {
+  let names = []
+  try {
+    names = fs.readdirSync(deps.stateDir)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    if (name.startsWith(String(input.session_id) + '.')) fs.rmSync(path.join(deps.stateDir, name), { force: true })
   }
 }
 
@@ -225,6 +238,7 @@ function decide(input, deps = defaults()) {
   const startsHere = (event === 'PreToolUse' && input.tool_name === 'Skill' && isWorkIssue(input.tool_input?.skill)) ||
     (event === 'UserPromptExpansion' && isWorkIssue(input.command_name))
   if (startsHere) {
+    if (input.agent_id === undefined || input.agent_id === null) clearAgents(input, deps)
     save(file, fresh(input, deps), deps)
     return null
   }
@@ -232,7 +246,23 @@ function decide(input, deps = defaults()) {
   let state = load(file, deps)
 
   if (event === 'PreToolUse' && input.tool_name === 'Workflow' && launchesWorkIssue(input.tool_input)) {
+    clearAgents(input, deps)
     save(file, { batch: true }, deps)
+    return null
+  }
+
+  if (state?.batch && event === 'PostToolUse' && opensPr(input)) {
+    clearAgents(input, deps)
+    fs.rmSync(file, { force: true })
+    return null
+  }
+
+  if (event === 'SubagentStop') {
+    if (state && !state.batch && typeof state.ended !== 'number') {
+      endWait(state, deps)
+      state.ended = deps.now
+      save(file, state, deps)
+    }
     return null
   }
 
@@ -241,7 +271,7 @@ function decide(input, deps = defaults()) {
     state = fresh(input, deps)
     state.started -= Math.max(0, Number(input.duration_ms) || 0)
   }
-  if (!state || state.batch) return null
+  if (!state || state.batch || typeof state.ended === 'number') return null
 
   if (event === 'Stop') {
     const running = Array.isArray(input.background_tasks) && input.background_tasks.some(task => task?.status === 'running')
@@ -267,6 +297,10 @@ function decide(input, deps = defaults()) {
 
   if (event === 'PostToolUse' && opensPr(input)) {
     fs.rmSync(file, { force: true })
+    return null
+  }
+  if (event === 'PostToolUse' && input.agent_id !== undefined && input.agent_id !== null && input.tool_name === 'Bash' && NEW_BRANCH.test(stripHeredocs(String(input.tool_input?.command ?? '')))) {
+    save(file, fresh(input, deps), deps)
     return null
   }
   if (event === 'PostToolUse' && EDIT_TOOLS.has(input.tool_name)) state.edits++

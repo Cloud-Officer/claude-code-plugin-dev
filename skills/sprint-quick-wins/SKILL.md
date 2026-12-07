@@ -249,7 +249,7 @@ One short block: issues swept, skipped (by reason), analysed, approved, fixed, P
 
 - Never touch an issue that someone has started. Every check in Step 3 must pass, an unverifiable check counts as a failure, and the gate runs twice: before analysis and right before fixing.
 - Two separate human gates: the list (Step 5) and the PRs (Step 8). Never collapse them, and never open a PR, push, comment, or transition before gate 2. In a repo whose `.envrc` sets `WORK_ISSUE_AUTO_PR` to `1`/`true`/`yes`, gate 2 is pre-approved and passes without asking; gate 1 never is.
-- Analysis is read-only. Only `work-issue` agents edit code, each in its own git worktree.
+- Analysis is read-only. Only `work-issue` agents edit code, in their own git worktrees (shared one issue after another by issues of the same repo when they outnumber `maxParallel`).
 - Jira: active sprint of one project only. GitHub: open issues assigned to org members.
 - Do not reassign issues; the assignee stays the owner and finds the PR and QA checklist on their issue.
 - All of `work-issue`'s rules apply to the fixes: tests are a hard gate, single-line commits with no signatures, closing keyword in the PR body.
