@@ -127,8 +127,10 @@ test('the mod budget table matches hooks/work-budget.js on every size and platfo
   for (const edits of [0, 1, 5, 6, 20, 21, 400]) {
     for (const mobile of [false, true]) {
       for (const changed of [undefined, 0, 25]) {
-        const state = { edits, changed, mobile }
-        assert.deepStrictEqual(budget.budgetFor(state), workBudget.budgetFor(state), JSON.stringify(state))
+        for (const proof of [false, true]) {
+          const state = { edits, changed, mobile, proof }
+          assert.deepStrictEqual(budget.budgetFor(state), workBudget.budgetFor(state), JSON.stringify(state))
+        }
       }
     }
   }
