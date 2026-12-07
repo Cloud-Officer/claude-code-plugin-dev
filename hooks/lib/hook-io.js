@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/
+const GITHUB_REMOTE = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?\/?$/
 
 function respond(raw, decide) {
   let out
@@ -49,7 +50,7 @@ function writePrivate(file, data) {
 }
 
 function parseRemote(url) {
-  const m = String(url || '').trim().match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/)
+  const m = GITHUB_REMOTE.exec(String(url || '').trim())
   if (!m || !NAME.test(m[1]) || !NAME.test(m[2])) return null
   return { owner: m[1], repo: m[2] }
 }
