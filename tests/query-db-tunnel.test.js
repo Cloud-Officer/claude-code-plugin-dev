@@ -45,11 +45,62 @@ const writeState = (label, content) => {
   fs.mkdirSync(stateDir, { recursive: true })
   fs.writeFileSync(path.join(stateDir, `${label}.pid`), content)
 }
+const hasPwsh = spawnSync('pwsh', ['-Version'], { encoding: 'utf8' }).status === 0
+const PS_PORT = PORT + 2
+const PS_OTHER_PORT = PORT + 3
+const psBin = path.join(tmp, 'ps-bin')
+const psHarness = path.join(tmp, 'harness.ps1')
+const psAppData = path.join(tmp, 'appdata')
+const psStateDir = path.join(psAppData, 'co-dev', 'db-tunnels')
+
+fs.mkdirSync(psBin)
+fs.writeFileSync(path.join(psBin, 'ssm-jump'), [
+  '#!/bin/bash',
+  'for a in "$@"; do [ "$prev" = --forward ] && port=${a##*:}; prev=$a; done',
+  'if [ -n "$FAKE_SSO_EXPIRED" ]; then echo "Error loading SSO Token: Token for x has expired"; exit 255; fi',
+  'node -e "require(\'net\').createServer().listen($port, \'127.0.0.1\')" ssm start-session &',
+  'wait $!',
+  ''
+].join('\n'), { mode: 0o755 })
+fs.writeFileSync(psHarness, [
+  'param([string]$Script, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)',
+  'if (-not $IsWindows) {',
+  '  function global:Get-CimInstance([string]$ClassName, [string]$Filter) {',
+  '    $parent = [int]($Filter -replace "^ParentProcessId=", "")',
+  '    ps -A -o pid=,ppid= | ForEach-Object { $f = -split $_; if ([int]$f[1] -eq $parent) { [pscustomobject]@{ ProcessId = [int]$f[0] } } }',
+  '  }',
+  '  function global:Get-NetTCPConnection([int]$LocalPort, [string]$State) {',
+  '    lsof -nP -t "-iTCP:$LocalPort" -sTCP:LISTEN 2>$null | ForEach-Object { [pscustomobject]@{ OwningProcess = [int]$_ } }',
+  '  }',
+  '  function global:Start-Process($FilePath, $ArgumentList, $WindowStyle, $RedirectStandardOutput, $RedirectStandardError, [switch]$PassThru) {',
+  '    Microsoft.PowerShell.Management\\Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -RedirectStandardOutput $RedirectStandardOutput -RedirectStandardError $RedirectStandardError -PassThru:$PassThru',
+  '  }',
+  '}',
+  '& $Script @Rest',
+  'exit $LASTEXITCODE',
+  ''
+].join('\n'))
+
+const psEnv = {
+  ...baseEnv,
+  PATH: psBin + path.delimiter + process.env.PATH,
+  LOCALAPPDATA: psAppData,
+  DB_TUNNEL_WAIT: '15',
+  MYSQL_PORT_RC: String(PS_PORT),
+  MYSQL_TUNNEL_RC: `ssm-jump --profile acme -a api-rc --forward db.example.com:6033:${PS_PORT}`
+}
+const runPs = (args, env = {}) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', psHarness, PS_SCRIPT, ...args], { encoding: 'utf8', env: { ...psEnv, ...env } })
+const psIdentity = (pid) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { try { "$($p.ProcessName) $($p.StartTime.ToUniversalTime().ToString('o'))" } catch { } }`], { encoding: 'utf8' }).stdout.trim()
+const writePsState = (label, content) => {
+  fs.mkdirSync(psStateDir, { recursive: true })
+  fs.writeFileSync(path.join(psStateDir, `${label}.pid`), content)
+}
 const strays = []
 
 after(() => {
   for (const pid of strays) spawnSync('kill', [String(pid)])
   run(['close-all'])
+  if (hasPwsh) runPs(['close-all'])
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -175,7 +226,94 @@ describe('db-tunnel.sh', () => {
   })
 })
 
-describe('db-tunnel.ps1', () => {
+describe('db-tunnel.ps1', { skip: !hasPwsh }, () => {
+  it('opens the tunnel, reuses it, reopens it after it drops, and closes the whole tree', () => {
+    const opened = runPs(['ensure', 'mysql', 'rc'])
+    assert.equal(opened.status, 0, opened.stdout + opened.stderr)
+    assert.match(opened.stdout, new RegExp(`^OPENED: rc mysql tunnel on 127\\.0\\.0\\.1:${PS_PORT} `))
+
+    const reused = runPs(['ensure', 'mysql', 'rc'])
+    assert.match(reused.stdout, /^OPEN: .*started earlier by this skill/)
+
+    const [record, recordedIdentity] = fs.readFileSync(path.join(psStateDir, 'rc-mysql.pid'), 'utf8').trim().split(/\r?\n/)
+    const [pid] = record.split(' ')
+    assert.match(recordedIdentity, /^\S+ \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/)
+    assert.equal(recordedIdentity, psIdentity(pid))
+    spawnSync('pkill', ['-P', pid])
+    spawnSync('kill', [pid])
+    spawnSync('sleep', ['1'])
+
+    const reopened = runPs(['ensure', 'mysql', 'rc'])
+    assert.equal(reopened.status, 0, reopened.stdout + reopened.stderr)
+    assert.match(reopened.stdout, /^REOPENED: /)
+
+    const [reopenedPid] = fs.readFileSync(path.join(psStateDir, 'rc-mysql.pid'), 'utf8').trim().split(' ')
+    assert.match(runPs(['close', 'mysql', 'rc']).stdout, new RegExp(`^CLOSED: rc-mysql tunnel on 127\\.0\\.0\\.1:${PS_PORT}`))
+    assert.equal(alive(reopenedPid), false)
+    assert.equal(waitForPort(PS_PORT), '')
+    assert.match(runPs(['close', 'mysql', 'rc']).stdout, /^NOT-OURS: /)
+  })
+
+  it('never kills an unrelated process that reused a recorded PID', () => {
+    const unrelated = background('sleep 60')
+    strays.push(unrelated)
+    const real = psIdentity(unrelated)
+    assert.match(real, /^sleep \d{4}-/)
+
+    writePsState('beta-mysql', `${unrelated} ${PS_OTHER_PORT}\n`)
+    writePsState('beta-pg', `${unrelated} ${PS_OTHER_PORT}\n${real.replace(/^sleep /, 'ssm-jump ')}\n`)
+    writePsState('beta-redis', `${unrelated} ${PS_OTHER_PORT}\n${real.replace(/^sleep \d{4}/, 'sleep 1999')}\n`)
+    const closed = runPs(['close-all'])
+    assert.match(closed.stdout, /^NOT-OURS: the recorded beta-mysql process/m)
+    assert.match(closed.stdout, /^NOT-OURS: the recorded beta-pg process/m)
+    assert.match(closed.stdout, /^NOT-OURS: the recorded beta-redis process/m)
+    assert.equal(alive(unrelated), true)
+
+    writePsState('rc-mysql', `${unrelated} ${PS_PORT}\n${real.replace(/^sleep /, 'ssm-jump ')}\n`)
+    const reopened = runPs(['ensure', 'mysql', 'rc'])
+    assert.match(reopened.stdout, /^REOPENED: /)
+    assert.equal(alive(unrelated), true)
+    runPs(['close', 'mysql', 'rc'])
+    assert.deepEqual(fs.readdirSync(psStateDir).filter((name) => name.endsWith('.pid')), [])
+  })
+
+  it('never kills an unrelated listener on the tunnel port', () => {
+    const tunnel = background('sleep 60')
+    const other = background(listener(PS_OTHER_PORT))
+    strays.push(tunnel, other)
+    assert.equal(waitForPort(PS_OTHER_PORT), 'up')
+
+    writePsState('beta-mysql', `${tunnel} ${PS_OTHER_PORT}\n${psIdentity(tunnel)}\n`)
+    assert.match(runPs(['close', 'mysql', 'beta']).stdout, /^WARNING: beta-mysql tunnel .* still listening/)
+    assert.equal(alive(tunnel), false)
+    assert.equal(alive(other), true)
+
+    writePsState('beta-mysql', `${other} ${PS_OTHER_PORT}\n`)
+    assert.match(runPs(['close', 'mysql', 'beta']).stdout, /^NOT-OURS: /)
+    assert.equal(alive(other), true)
+  })
+
+  it('rejects PID 0, PID 1 and malformed records without killing anything', () => {
+    writePsState('beta-mysql', `0 ${PS_OTHER_PORT}\n`)
+    writePsState('beta-pg', `1 ${PS_OTHER_PORT}\n${psIdentity(1)}\n`)
+    writePsState('beta-redis', '   \n')
+    writePsState('beta-es', `abc ${PS_OTHER_PORT}\nssm-jump 2026-01-01T00:00:00.0000000Z\n`)
+    const result = runPs(['close-all'])
+    assert.equal(result.stdout.match(/^NOT-OURS: /gm).length, 4, result.stdout + result.stderr)
+    assert.doesNotMatch(result.stdout, /CLOSED|WARNING/)
+    assert.deepEqual(fs.readdirSync(psStateDir).filter((name) => name.endsWith('.pid')), [])
+  })
+
+  it('fails fast with an SSO hint when ssm-jump exits', () => {
+    const result = runPs(['ensure', 'mysql', 'rc'], { FAKE_SSO_EXPIRED: '1' })
+    assert.equal(result.status, 1)
+    assert.match(result.stdout, /^ERROR: rc mysql tunnel did not open/)
+    assert.match(result.stdout, /HINT: SSO_EXPIRED profile=acme - run: aws sso login --profile acme/)
+    assert.equal(fs.existsSync(path.join(psStateDir, 'rc-mysql.pid')), false)
+  })
+})
+
+describe('db-tunnel.ps1 source checks when pwsh is not installed', { skip: hasPwsh }, () => {
   const source = fs.readFileSync(PS_SCRIPT, 'utf8')
 
   it('records and verifies process name and start time before killing', () => {
