@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook } = require('./lib/hook-io.js')
 const fs = require('node:fs')
 
 const MARKER = '# co-dev direnv reload'
@@ -34,17 +35,7 @@ function decide(input, env = process.env, fsApi = fs) {
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    try {
-      decide(JSON.parse(raw))
-    } catch {
-      process.exit(0)
-    }
-    process.exit(0)
-  })
+  runHook(input => { decide(input) })
 }
 
 module.exports = { decide, SNIPPET, MARKER }

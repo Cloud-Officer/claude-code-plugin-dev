@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook, deny } = require('./lib/hook-io.js')
+const compose = require('./lib/compose.js')
+
 const COMPOSE = /(send|draft|reply|forward|compose)/i
 const NOT_COMPOSE = /(^|[_-])(list|get|search|read|delete|trash|label|filter|modify|batch)([_-]|$)/i
 const SKIP_KEY = /(^|_)(to|cc|bcc|from|sender|recipients?|address(es)?|id|ids|email|emails|attachments?|references|in_reply_to|url|path|raw)$/i
@@ -24,20 +27,11 @@ const MARKDOWN = [
 ]
 
 function isComposeTool(name) {
-  if (!/^mcp__/.test(name) || !/(mail|outlook)/i.test(name)) return false
-
-  const op = name.split('__').pop()
-  return COMPOSE.test(op) && !NOT_COMPOSE.test(op)
+  return compose.isComposeTool(name, /(mail|outlook)/i, COMPOSE, NOT_COMPOSE)
 }
 
-function fields(value, key = '', out = []) {
-  if (typeof value === 'string') out.push({ key, value })
-  else if (Array.isArray(value)) value.forEach(v => fields(v, key, out))
-  else if (value && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) if (!SKIP_KEY.test(k)) fields(v, k, out)
-  }
-
-  return out
+function fields(input) {
+  return compose.fields(input, SKIP_KEY)
 }
 
 function codeEnd(text, i) {
@@ -116,31 +110,11 @@ function decide(input, env = process.env) {
   const found = problems(input.tool_input ?? {})
   if (!found.length) return null
 
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'Email blocked by the house email style: ' + found.join('; ') + '. Rewrite and call the tool again: no em or en dashes and no "--" (use a comma, colon, period or parentheses, and "to" for ranges); an HTML body (body_format "html", or contentType "HTML") with <p> paragraphs and real <ul>/<ol><li> lists; no Markdown syntax. The co-dev:email-writing skill has the full rules.',
-    },
-  }
+  return deny('Email blocked by the house email style: ' + found.join('; ') + '. Rewrite and call the tool again: no em or en dashes and no "--" (use a comma, colon, period or parentheses, and "to" for ranges); an HTML body (body_format "html", or contentType "HTML") with <p> paragraphs and real <ul>/<ol><li> lists; no Markdown syntax. The co-dev:email-writing skill has the full rules.')
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let input
-    try {
-      input = JSON.parse(raw)
-    } catch {
-      process.exit(0)
-    }
-
-    const out = decide(input)
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, isComposeTool, problems, visibleText }

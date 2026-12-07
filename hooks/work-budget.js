@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook } = require('./lib/hook-io.js')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -313,19 +314,7 @@ function decide(input, deps = defaults()) {
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let out
-    try {
-      out = decide(JSON.parse(raw))
-    } catch {
-      out = null
-    }
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, budgetFor, exitCode, isWorkIssue }
