@@ -67,7 +67,7 @@ Prefer MCP tools; fall back to the CLI when they are missing or error.
 
 Run from the **project's top folder** (for example `~/Downloads/ugm`), whose direct subfolders are the repos. If the current directory is itself a git repo whose parent holds a `.envrc` and sibling repos, `cd ..` and continue. If it is a lone repo with no such parent, the workspace is that one repo.
 
-1. List the repos: subfolders containing `.git`. Record each as `{ name, path (absolute), kind }`, classifying `kind` from contents (web, backend, worker, ios, android, infra, library), not from the name alone.
+1. List the repos: subfolders containing `.git`. Record each as `{ name, path (absolute), kind, ghName }`, classifying `kind` from contents (web, backend, worker, ios, android, infra, library), not from the name alone. `name` is the folder name; `ghName` is the GitHub repository name from that repo's `git remote get-url origin` (the last path segment, `.git` stripped), which can differ from the folder in name or letter case. Leave `ghName` empty when there is no GitHub remote or the name fails the workspace repo folder name pattern.
 2. Read `.repositories.yaml` when it exists; its `organization:` is the GitHub org. Otherwise parse the owner from any repo's `git remote get-url origin`, and ask when the repos disagree.
 3. Resolve the Jira project per `--project`, else from the `jira` CLI config:
 
@@ -162,7 +162,7 @@ The analysis agents re-check for softer signals — a comment saying "on it", a 
 
 ## Step 4: Analyse (parallel, read-only)
 
-Apply `--limit`; when candidates exceed it, ask whether to analyse them all (say how many agents and roughly how many tokens) rather than silently dropping the rest. Then give each candidate a `repoHint`: for GitHub, the repo the issue lives in; for Jira, a workspace repo whose name equals one of its components or labels, else one named in a title prefix such as `[pnp-api]`, or the platform prefix `[iOS]` / `[Android]` / `[Web]` mapped to the matching repo kind, else none. Every `repos` entry needs `path`; the workflow drops entries without one.
+Apply `--limit`; when candidates exceed it, ask whether to analyse them all (say how many agents and roughly how many tokens) rather than silently dropping the rest. Then give each candidate a `repoHint`: for GitHub, the workspace folder whose `ghName` (else folder name) matches the issue's repository, case-insensitively; for Jira, a workspace repo whose name equals one of its components or labels, else one named in a title prefix such as `[pnp-api]`, or the platform prefix `[iOS]` / `[Android]` / `[Web]` mapped to the matching repo kind, else none. Every `repos` entry needs `path`; the workflow drops entries without one.
 
 The Workflow tool refuses a `scriptPath` outside the working directory, and the plugin root always is, so pass the script inline: Read the whole `${CLAUDE_PLUGIN_ROOT}/skills/sprint-quick-wins/sprint-quick-wins.workflow.js` with the Read tool and send its text verbatim as `script`, without Read's line-number prefixes.
 
@@ -170,14 +170,14 @@ The Workflow tool refuses a `scriptPath` outside the working directory, and the 
 Workflow({
   script: "<verbatim contents of ${CLAUDE_PLUGIN_ROOT}/skills/sprint-quick-wins/sprint-quick-wins.workflow.js>",
   args: {
-    repos:  [ { name: "api", path: "/abs/path/api", kind: "backend" } ],
+    repos:  [ { name: "api", path: "/abs/path/api", kind: "backend", ghName: "acme-api" } ],
     issues: [ { ref: "PROJ-412", tracker: "jira", ghRepo: "", title: "...", url: "...", assignee: "Alice", status: "To Do", issueType: "Bug", repoHint: "api" },
               { ref: "88", tracker: "github", ghRepo: "acme/web", title: "...", url: "...", assignee: "bob", status: "open", issueType: "Bug", repoHint: "web" } ]
   }
 })
 ```
 
-It splits the issues over at most 10 read-only agents, all in parallel, and returns `{ counts, results }`, sorted 🟢 → 🟡 → 🔴. Each result carries `key`, `ref`, `tracker`, `ghRepo`, `title`, `url`, `assignee`, `repo`, `verdict` (`easy` | `maybe` | `no`), `confidence`, `started`, `started_evidence`, `why`, `plan`, `test_plan`, `files`, `est_files`, `needs`, `risks`, `questions`. Identity fields always come from the input, never the agent. The rating rules and their enforcement live in the workflow — edit it to tune what counts as easy.
+It splits the issues over at most 10 read-only agents, all in parallel, and returns `{ counts, results }`, sorted 🟢 → 🟡 → 🔴. Each result carries `key`, `ref`, `tracker`, `ghRepo`, `title`, `url`, `assignee`, `repo`, `verdict` (`easy` | `maybe` | `no`), `confidence`, `started`, `started_evidence`, `why`, `plan`, `test_plan`, `files`, `est_files`, `needs`, `risks`, `questions`. Identity fields always come from the input, never the agent. A GitHub issue whose chosen repo is not the one it lives in (`ghName`, else the folder name, compared case-insensitively) is forced to `no`. The rating rules and their enforcement live in the workflow — edit it to tune what counts as easy.
 
 ## Step 5: Approval gate 1 — the list
 
