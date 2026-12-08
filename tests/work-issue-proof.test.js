@@ -84,7 +84,7 @@ test('one run at a time per account, and a stale lock is taken over', () => {
 
 test('proof line names where it ran and flags a moved branch', () => {
   const fields = { backend: 'rc', device: 'iPhone 16', plans: 'free, paid', sha: 'abc1234', link: 'https://github.com/o/r/issues/1#issuecomment-2' }
-  assert.strictEqual(proof.proofLine({ ...fields, head: 'abc1234def' }), '**Visual proof** (rc backend · iPhone 16 · plan: free, paid, commit `abc1234`): [screens on the issue](https://github.com/o/r/issues/1#issuecomment-2)')
+  assert.strictEqual(proof.proofLine({ ...fields, head: 'abc1234def' }), 'rc backend · iPhone 16 · plan: free, paid, commit `abc1234`: [screens on the issue](https://github.com/o/r/issues/1#issuecomment-2)')
   assert.match(proof.proofLine({ ...fields, head: 'fff9999' }), /out of date\*\*: captured at `abc1234`, the branch is now at `fff9999`/)
   assert.throws(() => proof.proofLine({ ...fields, sha: 'HEAD', head: 'abc1234' }), /commit SHAs/)
 })

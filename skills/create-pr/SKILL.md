@@ -228,13 +228,25 @@ Text in square brackets in the template, such as `[approach and how it works]`, 
 
 ### Sections filled from the change record
 
-When the template has a `## Design` section (the current templates), fill **Design**, **Impact**, **Tests**, **Docs** and **Differences from plan** as follows:
+When the template has a `## Design` section (the current templates), fill **Design**, **Impact**, **Tests**, **Docs**, **Visual proof** and **Differences from plan** as follows:
 
-- **With a change record (Step 1.6):** copy each of its sections into the matching template section, value by value, without rewording, summarising or adding to them. Keep the template's own labels: the Impact labels differ between templates, so put each record value after the template label that starts with the same word (Interfaces, Database, SOUP, Risk, PII). Then compare the record with the final diff: a changed file, dependency, migration or doc that the record does not account for is added to **Differences from plan** (keep the record's own entries; replace `none` only when you add one).
-- **With several change records** (a combined PR from `work-issue`, one record per issue branch): fill each template line once, holding every issue's value in the order of the issue branches, each prefixed by its ref and separated by a period, for example `- **Decided by:** #123: AI (obvious). #124: Jane Doe.` Copy each value without rewording, as for a single record. Never refer the reader elsewhere ("see below") and never append the records after the template: every section must carry its own values, which is what the CI `pr-body` check reads. Compare the merged diff with the records as above and add anything unaccounted for to **Differences from plan**, prefixed by the ref it belongs to, or `combined:` for merge-conflict resolutions.
+- **With a change record (Step 1.6):** copy each of its sections into the matching template section, value by value, without rewording, summarising or adding to them, keeping its sub-bullets and any extra label line (such as `**Checked, no change:**`). Keep the template's own labels: the Impact labels differ between templates, so put each record value after the template label that starts with the same word (Interfaces, Database, SOUP, Risk, PII). Then compare the record with the final diff: a changed file, dependency, migration or doc that the record does not account for is added to **Differences from plan** (keep the record's own entries; replace `none` only when you add one).
+- **With several change records** (a combined PR from `work-issue`, one record per issue branch): keep each template label once and put every issue's value in a sub-bullet under it, in the order of the issue branches, each starting with its ref in bold. When every issue has the same value (`none`, the same `Decided by`), write it once on the label's line instead. A record value that already has sub-bullets keeps them, one level deeper. For example:
+
+  ```markdown
+  - **Chosen:**
+    - **#123:** Opaque cursor encoding the last id.
+    - **#124:** Shared `MemberFinder` helpers.
+  - **Decided by:**
+    - **#123:** AI (obvious)
+    - **#124:** Jane Doe
+  - **Database / migration:** none
+  ```
+
+  Copy each value without rewording, as for a single record. Never refer the reader elsewhere ("see below") and never append the records after the template: every section must carry its own values, which is what the CI `pr-body` check reads. Compare the merged diff with the records as above and add anything unaccounted for to **Differences from plan**, under the ref it belongs to. A merge conflict resolved without changing either design is not a difference from plan; one that changed how an issue works is, under that issue's ref.
 - **Without a change record** (a PR not made with `work-issue`): fill the sections from the diff, and write `**Decided by:** not recorded (no change record; written from the diff)` and `**Considered:** not recorded`. Never name a person or claim an approach was compared when no record says so.
 
-When the template has no `## Design` section (an older template) but a change record exists, fill the template as described below and add the record's sections after **Types of changes**, so the design is still recorded.
+When the template has no `## Design` section (an older template) but a change record exists, fill the template as described below and add the record's sections after **Types of changes**, so the design is still recorded. When the template has a `## Design` section but no `## Visual proof` section, add the record's Visual proof section after **Docs**. Without a change record, write `Skipped: no UI change.` or `None: not captured.` there.
 
 ### Summary
 
