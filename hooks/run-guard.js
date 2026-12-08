@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook, deny } = require('./lib/hook-io.js')
 const path = require('node:path')
 const fs = require('node:fs')
 
@@ -390,29 +391,11 @@ function decide(input, deps = { env: process.env }) {
   const result = problems(input.tool_input?.command, { timeoutAvailable: deps.timeoutAvailable ?? hasTimeoutBinary(deps.env), maxSeconds })
   if (!result.problems.length) return null
 
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'Test, lint and build runs must always end and keep their output. ' + result.problems.join('. ') + '. Use this form: LOG=$(mktemp); timeout -k 10 ' + result.limit + ' <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG". Then search the saved log instead of running again. rc=124 or 137 means it hit the limit: say so, find out why, and do not simply rerun it.',
-    },
-  }
+  return deny('Test, lint and build runs must always end and keep their output. ' + result.problems.join('. ') + '. Use this form: LOG=$(mktemp); timeout -k 10 ' + result.limit + ' <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG". Then search the saved log instead of running again. rc=124 or 137 means it hit the limit: say so, find out why, and do not simply rerun it.')
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let out
-    try {
-      out = decide(JSON.parse(raw))
-    } catch {
-      out = null
-    }
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, problems, runners, parse, stripHeredocs, hasTimeoutBinary }

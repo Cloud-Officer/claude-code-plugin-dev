@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 'use strict'
 
+const { runHook, deny } = require('./lib/hook-io.js')
+const compose = require('./lib/compose.js')
+
 const COMPOSE = /(send|schedule|draft|post|reply)/i
 const NOT_COMPOSE = /(^|[_-])(list|get|search|read|delete|canvas|canvases|react|reaction|reactions|upload)([_-]|$)/i
 const SKIP_KEY = /(^|_)(channel|channels|channel_id|user|user_id|users|thread_ts|ts|post_at|id|ids|url|link|attachments?|files?|blocks)$/i
@@ -20,20 +23,11 @@ const MARKDOWN = [
 ]
 
 function isComposeTool(name) {
-  if (!/^mcp__/.test(name) || !/slack/i.test(name)) return false
-
-  const op = name.split('__').pop()
-  return COMPOSE.test(op) && !NOT_COMPOSE.test(op)
+  return compose.isComposeTool(name, /slack/i, COMPOSE, NOT_COMPOSE)
 }
 
-function fields(value, key = '', out = []) {
-  if (typeof value === 'string') out.push({ key, value })
-  else if (Array.isArray(value)) value.forEach(v => fields(v, key, out))
-  else if (value && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) if (!SKIP_KEY.test(k)) fields(v, k, out)
-  }
-
-  return out
+function fields(input) {
+  return compose.fields(input, SKIP_KEY)
 }
 
 function withoutCode(text) {
@@ -96,31 +90,11 @@ function decide(input, env = process.env) {
   const found = problems(input.tool_input ?? {})
   if (!found.length) return null
 
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'Slack message blocked by the house Slack style: ' + found.join('; ') + '. Rewrite it as a chat message and call the tool again: no greeting to a person and no sign-off, the point in the first line, and Slack formatting (*bold*, _italic_, <url|text> links, bullets, backticks for code). The co-dev:slack-writing skill has the full rules.',
-    },
-  }
+  return deny('Slack message blocked by the house Slack style: ' + found.join('; ') + '. Rewrite it as a chat message and call the tool again: no greeting to a person and no sign-off, the point in the first line, and Slack formatting (*bold*, _italic_, <url|text> links, bullets, backticks for code). The co-dev:slack-writing skill has the full rules.')
 }
 
 if (require.main === module) {
-  let raw = ''
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', chunk => { raw += chunk })
-  process.stdin.on('end', () => {
-    let input
-    try {
-      input = JSON.parse(raw)
-    } catch {
-      process.exit(0)
-    }
-
-    const out = decide(input)
-    if (out) process.stdout.write(JSON.stringify(out))
-    process.exit(0)
-  })
+  runHook(decide)
 }
 
 module.exports = { decide, isComposeTool, problems, withoutCode }
