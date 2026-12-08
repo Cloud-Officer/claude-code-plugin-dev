@@ -233,7 +233,7 @@ A 🔴 row can only be fixed when the user names it by number; an issue that is 
 
 ## Step 7: Review results
 
-Merge all repos' `results`. Apply `work-issue`'s P3 rules: every returned `branch` must match the work-issue branch pattern from the Interpolation Boundary or the result counts as failed. Print one numbered table, ordered by repo then issue ref (bytewise), with columns: issue, repo, outcome, branch, `test_status`, `files_changed`, `assumptions`, and `block_reason` for failures. Offer to retry failures one at a time with `work-issue` in sequential mode.
+Merge all repos' `results`. Apply `work-issue`'s P3 rules: every returned `branch` must match the work-issue branch pattern from the Interpolation Boundary or the result counts as failed. Print one numbered table, ordered by repo then issue ref (bytewise), with columns: issue, repo, outcome, branch, `test_status`, `files_changed`, and `block_reason` for failures. Ask the questions of parked issues (`needs_input`) together and resume them as `work-issue`'s P3 says; offer to retry other failures one at a time with `work-issue` in sequential mode.
 
 ## Step 8: Approval gate 2 — the PRs
 

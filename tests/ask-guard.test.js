@@ -28,7 +28,7 @@ test('blocks a long turn that ends on a plain-text question', () => {
   const out = run('Implemented the parser.\n\nShould I also migrate the old rows, or leave them?')
   assert.strictEqual(out.decision, 'block')
   assert.match(out.reason, /AskUserQuestion/)
-  assert.match(out.reason, /Assumptions \/ decisions to review/)
+  assert.match(out.reason, /needs no review at all/)
 })
 
 test('blocks waiting phrases with no question mark, in English and French', () => {
