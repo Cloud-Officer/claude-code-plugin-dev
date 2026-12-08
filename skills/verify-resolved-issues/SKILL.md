@@ -90,14 +90,14 @@ If both are passed, that's a contradiction — ask the user which they meant.
 
 ## Parallel verification via workflow
 
-The expensive part of this skill — reading each issue's claims, reading its linked PR, cross-checking the current working tree, running narrow tests, and drafting the audit comment — is **independent per issue**, so it runs as a deterministic fan-out workflow (`verify-resolved-issues.workflow.js`): one agent per candidate, all in parallel. This is the same split as `code-review-deep` — the heavy, repeatable judgement lives in the workflow; the parts that need credentials, scope decisions, and a human-in-the-loop confirmation stay here in the skill.
+The expensive part of this skill — reading each issue's claims, reading its linked PR, cross-checking the current working tree, locating the tests that cover the fix, and drafting the audit comment — is **independent per issue**, so it runs as a deterministic fan-out workflow (`verify-resolved-issues.workflow.js`): one agent per candidate, all in parallel. This is the same split as `code-review-deep` — the heavy, repeatable judgement lives in the workflow; the parts that need credentials, scope decisions, and a human-in-the-loop confirmation stay here in the skill.
 
 **Division of labour:**
 
 - **The skill (this file) does:** tracker detection (Step 1), candidate discovery (Step 2-G / 2-J + 3-J), resolver identification (Step 3-G / 4-J), and finding the linked merged PRs (Step 5-J). Then it **confirms once** before any write (`--apply`) and performs the actual writes (Step 5-G / 7-J).
-- **The workflow does:** the per-issue verification (Step 4-G / 6-J) and comment drafting, returning a structured verdict per issue. The verification checklist, the four-way outcome rules, the `SKIP_NEEDS_MANUAL` guidance, the comment templates, and the language rule all live in `${CLAUDE_PLUGIN_ROOT}/skills/verify-resolved-issues/verify-resolved-issues.workflow.js`. To tune *how a fix is judged or how a comment reads*, edit that file — not the steps below.
+- **The workflow does:** the per-issue verification (Step 4-G / 6-J) and comment drafting, returning a structured verdict per issue. Each agent runs as the read-only `co-dev:resolved-issue-verifier` subagent (`agents/resolved-issue-verifier.md`): its tools list holds no write tool, and the `hooks/verifier-guard.js` PreToolUse hook blocks any Bash command off its read-only list and any MCP write, so a prompt injection in an issue or PR cannot post, close or reassign anything. Tests, linters and builds are not run. The verification checklist, the four-way outcome rules, the `SKIP_NEEDS_MANUAL` guidance, the comment templates, and the language rule all live in `${CLAUDE_PLUGIN_ROOT}/skills/verify-resolved-issues/verify-resolved-issues.workflow.js`. To tune *how a fix is judged or how a comment reads*, edit that file — not the steps below.
 
-**Before launching**, `cd` into the target repo so the workflow's agents inherit the right working directory and direnv token — their `gh`/`git`/test-runner calls depend on it. Then invoke:
+**Before launching**, `cd` into the target repo so the workflow's agents inherit the right working directory and direnv token — their read-only `gh`/`git` calls depend on it. Then invoke:
 
 The Workflow tool refuses a `scriptPath` outside the working directory, and the plugin root always is, so pass the script inline: Read the whole `${CLAUDE_PLUGIN_ROOT}/skills/verify-resolved-issues/verify-resolved-issues.workflow.js` with the Read tool and send its text verbatim as `script`, without Read's line-number prefixes.
 
@@ -189,9 +189,9 @@ For each candidate, decide whether the merged PR's intent matches what the issue
 2. **Read the affected files in the current working tree** at the paths the PR touched. Don't trust the PR diff alone — a later commit may have reverted or reshaped it.
 3. **Cross-check** that the behavior the issue described is reflected in code now:
    - If the issue named functions/files: read those files and confirm the described behavior is implemented.
-   - If the PR added tests: run them (or at minimum locate and read them — `grep -r "<test name>" <test dirs>`).
+   - If the PR added tests: locate and read them — `grep -r "<test name>" <test dirs>`.
    - If the issue was a regression bug: search for the old pattern that was supposed to be removed; if it's still there, the fix didn't take.
-4. **If a linter or test runner is configured**, run it against the affected paths only — don't run the whole suite unless cheap. Look for regressions specifically related to the fix.
+4. **Look for regressions** specifically related to the fix in the commits that touched the same files after it merged.
 
 Decide one of four outcomes: **VERIFIED** (fix matches issue + present in codebase), **NOT_VERIFIED** (missing, partial, reverted, or never matched the issue's intent), **SKIP_NEEDS_MANUAL** (the issue's correctness cannot be determined from code alone — it requires a human tester to confirm), or **SKIP_INSUFFICIENT** (not enough signal to judge: no merged PR actually linked, ambiguous resolver, the referenced code or symbol entirely gone with no traceable history — report-only, like `SKIP_NEEDS_MANUAL`).
 
@@ -320,7 +320,7 @@ If dev-info is empty, fall back to a GitHub search for the issue key in PR title
 
 > **Delegated to the workflow.** Like Step 4-G, pass all candidates (with their resolver and linked-PR data from Steps 4-J / 5-J) to `verify-resolved-issues.workflow.js` and act on its verdicts. The procedure below is what each workflow agent runs.
 
-Same procedure as **Step 4-G**, including the four-way outcome: **VERIFIED**, **NOT_VERIFIED**, **SKIP_NEEDS_MANUAL**, or **SKIP_INSUFFICIENT** (not enough signal to judge — no merged PR actually linked, ambiguous resolver, the referenced code or symbol entirely gone with no traceable history; report-only, like `SKIP_NEEDS_MANUAL`). Read the issue description and acceptance criteria, read the touched files in the current working tree, confirm the described behavior is present, run tests/linters narrowly if useful. If the ticket's correctness cannot be determined from code alone (visual/UX bugs, third-party integrations, device-specific behavior — see Step 4-G), mark **SKIP_NEEDS_MANUAL** and **do nothing on the ticket** — no comment, no transition, no reassignment. Skipped tickets only show up in the report.
+Same procedure as **Step 4-G**, including the four-way outcome: **VERIFIED**, **NOT_VERIFIED**, **SKIP_NEEDS_MANUAL**, or **SKIP_INSUFFICIENT** (not enough signal to judge — no merged PR actually linked, ambiguous resolver, the referenced code or symbol entirely gone with no traceable history; report-only, like `SKIP_NEEDS_MANUAL`). Read the issue description and acceptance criteria, read the touched files in the current working tree, confirm the described behavior is present, and locate the tests that cover it. If the ticket's correctness cannot be determined from code alone (visual/UX bugs, third-party integrations, device-specific behavior — see Step 4-G), mark **SKIP_NEEDS_MANUAL** and **do nothing on the ticket** — no comment, no transition, no reassignment. Skipped tickets only show up in the report.
 
 The Jira description format is ADF (Atlassian Document Format) — when fetched via MCP it's typically rendered to text already; via REST you may need `?expand=renderedFields` and read `renderedFields.description` (HTML) or walk the `description` ADF tree. Acceptance criteria often live in a custom field — try `customfield_10100` (Atlassian default) and grep the issue's `fields` for keys whose name contains `Acceptance`.
 
@@ -403,7 +403,7 @@ This issue was marked resolved on {{resolved_date}} by @{{resolver}}, but the fi
 **What I checked:**
 - Linked PR(s): {{repo}}#{{pr_number}} (merged {{merged_at}})
 - Files reviewed in current tree: `{{file_path}}` ({{lines_read}})
-- Tests run: {{test command and result}} — or "no tests run, see below"
+- Tests covering the fix: `{{test_file}}::{{test_name}}` — or "no covering test found"
 
 **What I expected to find (per the issue description):**
 > {{quoted acceptance criterion or behavior described in the issue}}

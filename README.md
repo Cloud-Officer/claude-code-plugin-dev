@@ -1020,13 +1020,15 @@ key with the **Admin** role, or **App Manager** with Xcode Cloud access.
 
 ### Subagents
 
-| Agent                       | Description                                                                                                                        | Setup                                                                                                                                        |
-|-----------------------------|------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
-| `co-dev:context-researcher` | Read-only research across code, git history, PRs, Jira and Confluence; returns an answer, cited evidence, conflicts and confidence | GitHub: bundled `github` MCP *(or)* `gh auth login`. Jira/Confluence: atlassian remote MCP *(or)* `jira init`. Without them it uses git only |
+| Agent                            | Description                                                                                                                                                      | Setup                                                                                                                                        |
+|----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
+| `co-dev:context-researcher`      | Read-only research across code, git history, PRs, Jira and Confluence; returns an answer, cited evidence, conflicts and confidence                               | GitHub: bundled `github` MCP *(or)* `gh auth login`. Jira/Confluence: atlassian remote MCP *(or)* `jira init`. Without them it uses git only |
+| `co-dev:resolved-issue-verifier` | Read-only verifier that `verify-resolved-issues` spawns per candidate issue; checks the fix in the working tree and drafts the audit comment. Not for direct use | Same as `verify-resolved-issues`                                                                                                             |
 
-Claude delegates to it on its own for questions about history, rationale, decisions, ownership or conventions; you can
-also ask for it by name. It never writes: its `tools` list holds only read tools, and `check-repo-consistency.js` fails
-the build if a write tool or an MCP wildcard is added. Its Atlassian grants use the bare `atlassian` server name, so a
+Claude delegates to `context-researcher` on its own for questions about history, rationale, decisions, ownership or conventions; you can
+also ask for it by name. Neither agent writes: each `tools` list holds only read tools, `check-repo-consistency.js` fails
+the build if a write tool or an MCP wildcard is added, and the verifier guard hook limits `resolved-issue-verifier`'s
+Bash to read commands. Its Atlassian grants use the bare `atlassian` server name, so a
 tenant-suffixed server such as `atlassian-companya` is not reachable from it; it falls back to the `jira` CLI there.
 
 ### Language Servers (LSPs)
@@ -1103,6 +1105,10 @@ Values are cached for 24 hours in `~/.cache/co-dev/compliance/` (the last cached
 ### Worktree guard hook
 
 The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, needs `node`). It blocks `git worktree add` when the new worktree is not inside the repository under `.claude/worktrees/` or `.worktrees/`, so sessions cannot leave `<repo>-<branch>` folders next to the repo. The denial tells Claude where to put the worktree instead.
+
+### Verifier guard hook
+
+A `PreToolUse` hook on `Bash`, `Write`, `Edit`, `NotebookEdit` and every MCP tool (`hooks/verifier-guard.js`, needs `node`) acts only inside the `co-dev:resolved-issue-verifier` agents that `verify-resolved-issues` spawns, which read untrusted issue and PR text. It denies file writes, every MCP operation that is not a `get`, `list`, `search`, `fetch` or `*_read`, and every Bash command not on its read-only list: read subcommands of `git`, `gh` (`api` only as a GET without fields) and `jira`, and plain readers such as `cat`, `grep`, `rg`, `find`, `jq` and `sort` without their options that run programs or write files. Commands may be piped or joined, but redirects, `$(…)`, backticks, `$VAR`, subshells and variable prefixes are denied. Every other session and agent is unaffected.
 
 ### Run guard hook
 
