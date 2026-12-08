@@ -226,3 +226,110 @@ test('a platform rewrite applies to that platform only', () => {
   assert.strictEqual(proof.rewrite({ ...env, PROOF_LINK_REWRITE: 'https://rc.example.com/=>app://' }, 'https://rc.example.com/x', 'android'), 'app://x')
   assert.throws(() => proof.rewrite(env, 'https://rc.example.com/x', 'tv'), /--platform/)
 })
+
+test('computes TOTP codes locally from the seed (RFC 6238 vectors)', () => {
+  const sha1 = 'otpauth://totp/qa?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8'
+  assert.strictEqual(proof.totp(sha1, 59000), '94287082')
+  assert.strictEqual(proof.totp(sha1, 1111111109000), '07081804')
+  const sha256 = 'otpauth://totp/qa?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&digits=8&algorithm=SHA256'
+  assert.strictEqual(proof.totp(sha256, 59000), '46119246')
+  assert.match(proof.totp('gezd gnbv gy3t qojq gezd gnbv gy3t qojq', 59000), /^\d{6}$/)
+  assert.throws(() => proof.totp('not base32!', 0), /base32/)
+  assert.throws(() => proof.totp('otpauth://totp/qa?secret=GEZA&digits=12', 0), /unsupported/)
+})
+
+test('reads the TOTP seed, not the current code, and collects every reference', () => {
+  assert.strictEqual(proof.seedRef('op://QA/u/one-time password?attribute=otp'), 'op://QA/u/one-time password')
+  assert.strictEqual(proof.seedRef('op://QA/u/password'), 'op://QA/u/password')
+  assert.deepStrictEqual(proof.secretRefs({ ...INNODEM, PROOF_TOTP_CLINICIAN_CLINIC: 'op://QA/clinic/one-time password?attribute=otp', PROOF_PASSWORD_BAD: 'hunter2' }), ['op://QA/clinic/password', 'op://QA/clinic/one-time password'])
+  assert.throws(() => proof.secret({ PROOF_PASSWORD_USER: 'op://QA/{{x}}/password' }, 'user', 'password'), /op:\/\/ reference/)
+})
+
+test('resolves every reference in a single op inject call', () => {
+  const calls = []
+  const run = (bin, args, options) => {
+    calls.push([bin, args])
+    return { status: 0, stdout: options.input.replace(/\{\{ op:\/\/QA\/(\w+)\/[^}]+ \}\}/g, (_, item) => 'value-' + item + '\nline2') }
+  }
+  const values = proof.injectAll(['op://QA/a/password', 'op://QA/b/one-time password'], { run })
+  assert.deepStrictEqual(calls, [['op', ['inject']]])
+  assert.deepStrictEqual([...values.values()], ['value-a\nline2', 'value-b\nline2'])
+  assert.throws(() => proof.injectAll(['op://QA/a/password'], { run: () => ({ status: 1, stdout: '' }) }), /did not unlock/)
+})
+
+test('decides when to use the session broker', () => {
+  assert.strictEqual(proof.brokerOn({ CLAUDE_PID: '98189' }), true)
+  assert.strictEqual(proof.brokerOn({ CLAUDE_PID: '98189', PROOF_BROKER: 'off' }), false)
+  assert.strictEqual(proof.brokerOn({}), false)
+  assert.strictEqual(proof.brokerOn({ CLAUDE_PID: '1; rm -rf ~' }), false)
+})
+
+async function withBroker(run, body) {
+  const home = tmp()
+  const env = {
+    HOME: home,
+    XDG_CACHE_HOME: path.join(home, 'c'),
+    CLAUDE_PID: String(process.pid),
+    PROOF_BACKEND: 'local-dev',
+    PROOF_LOGIN: 'password+totp',
+    PROOF_WEB_URL: 'http://demo.lvh.me:3000',
+    PROOF_ACCOUNTS: 'admin=qa@example.com',
+    PROOF_PASSWORD_ADMIN: 'op://QA/admin/password',
+    PROOF_TOTP_ADMIN: 'op://QA/admin/one-time password',
+  }
+  let broker = null
+  const start = () => proof.serveBroker(env, { run, exit: () => {} }).then(b => { broker = b })
+  try {
+    await body(env, start)
+  } finally {
+    broker?.stop(0)
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+  return broker
+}
+
+test('the broker asks 1Password once per session for every login, retry and code', async () => {
+  let prompts = 0
+  const seed = 'otpauth://totp/qa?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+  const run = (bin, args, options) => {
+    prompts++
+    return { status: 0, stdout: options.input.replace('{{ op://QA/admin/password }}', 's3cret').replace('{{ op://QA/admin/one-time password }}', seed) }
+  }
+  let starts = 0
+  await withBroker(run, async (env, start) => {
+    const begin = () => { starts++; return start() }
+    for (let i = 0; i < 4; i++) assert.strictEqual(await proof.brokered(env, env, 'admin', 'password', { start: begin }), 's3cret')
+    for (let i = 0; i < 3; i++) assert.match(await proof.brokered(env, env, 'admin', 'otp', { start: begin }), /^\d{6}$/)
+    assert.strictEqual(prompts, 1)
+    assert.strictEqual(starts, 1)
+    const sock = proof.brokerSocket(env)
+    assert.strictEqual(fs.statSync(sock).mode & 0o777, 0o600)
+    assert.strictEqual(fs.statSync(path.dirname(sock)).mode & 0o777, 0o700)
+    const onDisk = spawnSync('grep', ['-rl', 's3cret', env.HOME], { encoding: 'utf8' })
+    assert.strictEqual(onDisk.stdout, '')
+  })
+})
+
+test('a refused prompt is not asked again in the same session', async () => {
+  let prompts = 0
+  const run = () => { prompts++; return { status: 1, stdout: '' } }
+  await withBroker(run, async (env, start) => {
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(proof.brokered(env, env, 'admin', 'password', { start }), /asked once per Claude Code session/)
+    }
+    assert.strictEqual(prompts, 1)
+  })
+})
+
+test('the broker serves only 1Password references and stops on request', async () => {
+  const run = (bin, args, options) => ({ status: 0, stdout: options.input.replace(/\{\{ [^}]+ \}\}/g, 'v') })
+  await withBroker(run, async (env, start) => {
+    await start()
+    const sock = proof.brokerSocket(env)
+    assert.deepStrictEqual(await proof.ask(sock, { ref: '/etc/passwd' }, 5000), { error: 'not a PROOF_* reference of this session' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://Private/bank/password' }, 5000), { error: 'not a PROOF_* reference of this session' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://QA/admin/password' }, 5000), { value: 'v' })
+    assert.deepStrictEqual(await proof.ask(sock, { stop: true }, 5000), { stopped: true })
+    assert.strictEqual(fs.existsSync(sock), false)
+  })
+})
