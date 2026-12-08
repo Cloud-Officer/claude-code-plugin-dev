@@ -34,12 +34,12 @@ const VERIFY_RULES = [
   '   code NOW, on the current branch.',
   '4. Cross-check the issue\'s claims against the current code:',
   '   - If the issue named functions/files, open them and confirm the described behaviour is implemented.',
-  '   - If the PR added tests, locate them (grep the test dirs) and, when cheap, run the narrow suite for the',
-  '     touched area only. Paste the runner\'s own pass/fail marker — never paraphrase.',
+  '   - If the PR added tests, locate them (grep the test dirs) and read them: name each test and what it',
+  '     asserts. You cannot run tests, linters or builds — your Bash is limited to read-only commands.',
   '   - If it was a regression bug, search for the old pattern that was supposed to be removed; if it is still',
   '     present, the fix did not take.',
-  '5. If a linter/test runner is configured, run it against the affected paths only (don\'t run the whole suite',
-  '   unless it is fast). Look for regressions tied to this fix.',
+  '5. Look for regressions tied to this fix in the commits that touched the same files after it merged',
+  '   (`git log --oneline <merge_commit>..HEAD -- <file>`).',
   '',
   '## Decide exactly one outcome',
   '- VERIFIED — the fix matches the issue\'s intent AND is present in the current working tree. Quote the',
@@ -101,7 +101,7 @@ const TEMPLATE_NOT_VERIFIED = [
   '**What I checked:**',
   '- Linked PR(s): {{repo}}#{{pr_number}} (merged {{merged_at}})',
   '- Files reviewed in current tree: `{{file_path}}` ({{lines_read}})',
-  '- Tests run: {{test command and result}} — or "no tests run, see below"',
+  '- Tests covering the fix: `{{test_file}}::{{test_name}}` — or "no covering test found"',
   '',
   '**What I expected to find (per the issue description):**',
   '> {{quoted acceptance criterion or behavior described in the issue}}',
@@ -146,7 +146,7 @@ function buildVerifyPrompt(c) {
   return [
     'You are auditing ONE resolved-but-not-closed ' + (tracker === 'jira' ? 'Jira issue' : 'GitHub issue') + '.',
     'Verify whether the fix is genuinely present in the CURRENT working tree, then draft the audit comment.',
-    'You inherit the target repo as your working directory — `gh`, `git`, and the test runner all work here.',
+    'You inherit the target repo as your working directory — read-only `gh` and `git` commands work here.',
     '',
     '## Issue ' + (c.id ?? '?') + ' — ' + (oneLine(c.title) || '(no title)'),
     'URL: ' + (oneLine(c.url, 200) || 'n/a'),
@@ -194,7 +194,7 @@ const RESULT_SCHEMA = {
     comment_language: { type: 'string' },        // detected language of the comment
     planned_action: { type: 'string', enum: ['close', 'reopen+reassign', 'none'] },
     files_reviewed: { type: 'array', items: { type: 'string' } },
-    tests_run: { type: 'string' },               // command + pasted pass/fail marker, or 'none'
+    tests_run: { type: 'string' },               // tests located that cover the fix, or 'none'
     evidence: { type: 'string' },                // file:line quotes backing the verdict
   },
   required: ['outcome', 'one_line', 'comment_markdown', 'planned_action'],
@@ -214,6 +214,8 @@ function mergeResult(c, r, tracker) {
   }
 }
 
+const VERIFIER_AGENT = 'co-dev:resolved-issue-verifier'
+
 const safeAgent = (p, o) => agent(p, o).catch(e => { log('WARNING: agent ' + o.label + ' failed: ' + e); return null })
 
 phase('Verify')
@@ -231,7 +233,7 @@ const results = await pipeline(
     label: 'verify:' + (c.id ?? '?'),
     phase: 'Verify',
     schema: RESULT_SCHEMA,
-    agentType: 'general-purpose',
+    agentType: VERIFIER_AGENT,
   }).then(r => r && mergeResult(c, r, tracker))
 )
 
