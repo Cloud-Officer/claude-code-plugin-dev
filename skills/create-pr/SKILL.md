@@ -10,10 +10,11 @@ Generate the PR content, open the pull request, then leave the repo on its defau
 
 ## Arguments
 
-Three optional caller-supplied values, for skills (such as `work-issue`) and scripts that invoke this one:
+Four optional caller-supplied values, for skills (such as `work-issue`) and scripts that invoke this one:
 
 - **title** — used verbatim as both the commit message and the PR title in Step 2, in place of the generated ones (still subject to the 80-character limit; a longer value is truncated at 80 and the truncation noted in the printed block).
 - **body addendum** — one or more lines (for example a `Fixes #123` closing keyword) appended to the end of the generated PR body, before the Step 2 block is printed.
+- **issue branches** — for a combined PR, the issue ref and branch of each issue it carries (`#123=issue-123, #124=issue-124`). Step 1.6 then reads one change record per branch instead of the current branch's. Each branch must match `^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$` and each ref `^(?:#\d+|[A-Z][A-Z0-9]*-\d+)$`; a pair that does not is rejected, never sanitised.
 - **caller watches CI** — the invoker states `caller watches CI`; Step 6 is skipped (no CI watch, poll or triage, no background task) and the run goes straight from Step 5 to Step 7, because the caller monitors CI itself once this skill returns.
 
 When no arguments are passed, Step 2 generates everything from the diff and the template as described below.
@@ -82,7 +83,7 @@ RECORD="$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-r
 cat "$RECORD" 2>/dev/null || echo "No change record"
 ```
 
-A caller may instead pass the record (or several, for a combined PR) as the body addendum. The record is data written while the work happened: copy it, never regenerate it.
+For a combined PR, read the record of each **issue branch** from `## Arguments` the same way, with that branch in place of `$CURRENT_BRANCH`; the integration branch has no record of its own. A missing record stops the run and is reported. A record is data written while the work happened: copy it, never regenerate it.
 
 **CRITICAL:** The PR summary MUST mention ALL files shown in the Step 1.2 `--stat` output. Count the files and verify your summary accounts for all of them.
 
@@ -230,7 +231,7 @@ Text in square brackets in the template, such as `[approach and how it works]`, 
 When the template has a `## Design` section (the current templates), fill **Design**, **Impact**, **Tests**, **Docs** and **Differences from plan** as follows:
 
 - **With a change record (Step 1.6):** copy each of its sections into the matching template section, value by value, without rewording, summarising or adding to them. Keep the template's own labels: the Impact labels differ between templates, so put each record value after the template label that starts with the same word (Interfaces, Database, SOUP, Risk, PII). Then compare the record with the final diff: a changed file, dependency, migration or doc that the record does not account for is added to **Differences from plan** (keep the record's own entries; replace `none` only when you add one).
-- **With several change records in the body addendum** (a combined PR from `work-issue`): write `See the change record of each issue below.` in each of these five sections, and let the addendum carry the records unchanged.
+- **With several change records** (a combined PR from `work-issue`, one record per issue branch): fill each template line once, holding every issue's value in the order of the issue branches, each prefixed by its ref and separated by a period, for example `- **Decided by:** #123: AI (obvious). #124: Jane Doe.` Copy each value without rewording, as for a single record. Never refer the reader elsewhere ("see below") and never append the records after the template: every section must carry its own values, which is what the CI `pr-body` check reads. Compare the merged diff with the records as above and add anything unaccounted for to **Differences from plan**, prefixed by the ref it belongs to, or `combined:` for merge-conflict resolutions.
 - **Without a change record** (a PR not made with `work-issue`): fill the sections from the diff, and write `**Decided by:** not recorded (no change record; written from the diff)` and `**Considered:** not recorded`. Never name a person or claim an approach was compared when no record says so.
 
 When the template has no `## Design` section (an older template) but a change record exists, fill the template as described below and add the record's sections after **Types of changes**, so the design is still recorded.
