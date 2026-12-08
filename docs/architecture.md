@@ -391,8 +391,11 @@ Review findings that ask for server-level or plugin-level read-only enforcement 
 them as won't-fix with a pointer to this section. The plugin still owns the risks AWS permissions cannot see, because
 they happen on the developer's machine rather than in the database:
 
-- **Exfiltration:** `query-db` does not pre-approve `curl`, so data read by either group cannot be sent to another host
-  without a permission prompt.
+- **Exfiltration:** neither `query-db` nor `analyze-db` pre-approves `curl`, so data read by either group cannot be sent
+  to another host without a permission prompt.
+- **Code execution:** `analyze-db` pre-approves only its three fixed schema-introspection commands
+  (`php bin/console doctrine:mapping:info`, `php artisan model:show`, `python manage.py inspectdb`), never a bare
+  `php`, `python`, `ruby`, `npm` or `npx`, so a directive planted in a table comment cannot run code unprompted.
 - **Client meta-commands:** `query-db` and `analyze-db` refuse psql/mysql `\` commands, sqlite3 `.` commands, mysql
   `system`/`source` and mongosh `require(`/`load(`/`process.`, which run commands or touch local files.
 - **Credentials:** the DBHub servers receive their connection string through the `DSN` environment variable, never on
