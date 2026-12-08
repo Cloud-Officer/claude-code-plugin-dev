@@ -50,13 +50,13 @@ describe('loco scan found-key set', () => {
   })
 
   it('sorts the found-key file with LC_ALL=C sort -u before comm -23', () => {
-    const sortAt = scan.indexOf('env LC_ALL=C sort -u -o /tmp/loco-found.txt /tmp/loco-found.txt')
-    const commAt = scan.indexOf('env LC_ALL=C comm -23 /tmp/loco-keys.txt /tmp/loco-found.txt')
+    const sortAt = scan.indexOf('LC_ALL=C sort -u -o /tmp/loco-found.txt /tmp/loco-found.txt')
+    const commAt = scan.indexOf('LC_ALL=C comm -23 /tmp/loco-keys.txt /tmp/loco-found.txt')
     assert.ok(sortAt >= 0)
     assert.ok(commAt > sortAt)
   })
 
   it('sorts the Loco key list with the same collation comm compares under', () => {
-    assert.match(skill, /jq -r '\.\[\]\.id' \| env LC_ALL=C sort -u \| tee \/tmp\/loco-keys\.txt/)
+    assert.match(skill, /jq -r '\.\[\]\.id' \| LC_ALL=C sort -u \| tee \/tmp\/loco-keys\.txt/)
   })
 })

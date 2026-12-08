@@ -1,7 +1,7 @@
 ---
 name: migrate-code
 description: "Migrate, port, translate, rewrite, or convert a codebase from one language, framework, or runtime to another (e.g. Python→TypeScript, JavaScript→TypeScript, Zig/C++→Rust, Java→Kotlin, Angular→React, Express→Fastify, Rails→Phoenix, Enzyme→React Testing Library, CommonJS→ESM). Use when the user wants to migrate code, port a project, translate a language, rewrite a service in another stack, do a large-scale mechanical refactor, or run a framework/version upgrade that spans many files. Runs a six-step engine: build a rulebook, map dependencies, inventory gaps, stress-test, then translate → compile → test → verify with parallel agents and adversarial review."
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jq:*), Bash(awk:*), Bash(cat:*), Bash(echo:*), Bash(find:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(rm:*), Bash(sed:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(xargs:*), Bash(cloc:*), Bash(tokei:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_co-dev_context7__*
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jq:*), Bash(cat:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(cloc:*), Bash(tokei:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_co-dev_context7__*
 ---
 
 # Code Migration (Workflow-Orchestrated)
@@ -45,7 +45,7 @@ cd "$(git rev-parse --show-toplevel)"
 git switch -c migrate/<source-slug>-to-<target-slug> 2>/dev/null || git switch migrate/<source-slug>-to-<target-slug>
 ```
 
-Get a rough size so expectations are set (`cloc`/`tokei` if available, else `find … | wc -l`). If the scope is very large (thousands of files), say so and suggest scoping to a subsystem for the first pass.
+Get a rough size so expectations are set (`cloc`/`tokei` if available, else count the matching files with `Glob`). If the scope is very large (thousands of files), say so and suggest scoping to a subsystem for the first pass.
 
 Check for an existing plan: if `docs/migration/rulebook.md` already exists, ask via `AskUserQuestion` whether to **reuse** it (keep the existing rulebook, but still run Step 2 in plan mode to regenerate `dependency_order` — Step 4 refuses an empty `files` array. On this branch pass `rulebookPath: "docs/migration/rulebook.draft.md"` in the Step 2 args: the workflow's foundation agent always writes its fresh draft to `rulebookPath`, so pointing it at the draft file is what keeps the approved rulebook untouched — the plan-mode stress test therefore exercises that draft — and skip the `rulebook.md` write-back below) or **regenerate** it (delete and continue).
 

@@ -122,7 +122,7 @@ many agents run at once.
 | Shared hook library | `hooks/lib/hook-io.js`, `hooks/lib/compose.js` | What every hook script shares instead of copying. `hook-io.js`: `runHook(decide)` (read stdin, `JSON.parse`, call `decide`, write any returned object as JSON, always exit 0; a parse error or a throw from `decide` yields no output), `deny(reason)` (the `PreToolUse` deny envelope), and `readJson`, `writePrivate` (folders 0700, files 0600) and `parseRemote` (anchored to the `git@github.com:`, `ssh://git@github.com/` and `https://github.com/` spellings, so look-alike hosts are rejected) for the two context hooks. `compose.js`: `isComposeTool` and the `fields` walker for the email and Slack guards. Each hook calls `runHook` under `require.main === module`; `tests/hook-io.test.js` fails if a hook reads stdin itself, builds its own deny envelope or redefines a shared helper | `node:fs`, `node:path` |
 | Harness/slicing library | `scripts/workflow-helpers.js` | The `require()`-able shared module for workflow scripts and their tests. Discovers workflow scripts, emulates the harness wrapper (`harnessSource`), and slices named declarations out of workflow source (`declarationSource`, `loadHelpers`) | `node:fs`, `node:path` |
 | Syntax gate | `scripts/check-workflow-syntax.js` | Wraps each workflow script in the harness shape and runs `node --check` on it; fails if zero scripts are found | `workflow-helpers.js` |
-| Consistency gate | `scripts/check-repo-consistency.js` | Cross-checks the three manifests, every skill's frontmatter, every agent's frontmatter (and that its `tools` list holds no write tool and no wildcard), every `${CLAUDE_PLUGIN_ROOT}` path in docs and skills, and every `plugin.json` keyword (unique, and present in the repo's own text) | `workflow-helpers.js` (`ROOT`), `node:fs`, `node:path` |
+| Consistency gate | `scripts/check-repo-consistency.js` | Cross-checks the three manifests, every skill's frontmatter, every agent's frontmatter (and that its `tools` list holds no write tool and no wildcard), that no skill or agent grants `xargs`, `env`, `timeout`, `gtimeout`, `find` or `awk` with a wildcard before a fixed command or path, or `rm` or `sed` with any wildcard, every `${CLAUDE_PLUGIN_ROOT}` path in docs and skills, and every `plugin.json` keyword (unique, and present in the repo's own text) | `workflow-helpers.js` (`ROOT`), `node:fs`, `node:path` |
 | Tests | `tests/*.test.js` (50 files) | Pure-function tests over sliced workflow declarations, the `safeAgent` and `readArgs` behaviour of all six scripts, a parity check on helpers copied between scripts, a check that every hook goes through the shared hook library, a one-line comment cap on every script, and contract tests that read `SKILL.md` text — guardrail cross-references, heredoc fencing, interpolation-boundary patterns — two of which extract a skill's `bash` block and execute it, and one that drives `db-tunnel.sh` and `db-tunnel.ps1` against a fake `ssm-jump` | `node:test`, `node:assert`, `workflow-helpers.js`, host `bash`, `pwsh` when installed |
 | CI | `.github/workflows/build.yml` | The `js_unit_tests` job runs `npm ci`, the two gates and `node --test 'tests/*.test.js'`; separate jobs run actionlint, ESLint, markdownlint, Semgrep, ShellCheck and yamllint | GitHub Actions |
 
@@ -369,7 +369,11 @@ payload*, as a `data_notice` field on the returned object, so the rendering step
 This is the repository's principal defence against prompt injection from a reviewed repository, a Jira ticket or a web
 page, and it is entirely prompt-level. Nothing in this repository can enforce it. It is worth stating plainly that the
 `allowed-tools` grant in a skill's frontmatter is the only control here that is a configuration guarantee, and it
-constrains the *skill's* session — not the tools available to an agent the workflow dispatches.
+constrains the *skill's* session — not the tools available to an agent the workflow dispatches. No skill grants a
+command-running wrapper (`env`, `timeout`, `gtimeout`, `nohup`, `sudo` and the like) on its own, because `Bash(env:*)`
+also matches `env sh -c '...'`; a wrapper is granted only together with the command it runs, as in `xcode`'s
+`Bash(timeout -k 10 900 xcodebuild:*)`. Credential presence checks use `printenv NAME`, and `tests/skill-allowed-tools.test.js`
+enforces both.
 
 ### Database read/write authorization (AWS account permissions, outside the plugin)
 
@@ -391,8 +395,11 @@ Review findings that ask for server-level or plugin-level read-only enforcement 
 them as won't-fix with a pointer to this section. The plugin still owns the risks AWS permissions cannot see, because
 they happen on the developer's machine rather than in the database:
 
-- **Exfiltration:** `query-db` does not pre-approve `curl`, so data read by either group cannot be sent to another host
-  without a permission prompt.
+- **Exfiltration:** neither `query-db` nor `analyze-db` pre-approves `curl`, so data read by either group cannot be sent
+  to another host without a permission prompt.
+- **Code execution:** `analyze-db` pre-approves only its three fixed schema-introspection commands
+  (`php bin/console doctrine:mapping:info`, `php artisan model:show`, `python manage.py inspectdb`), never a bare
+  `php`, `python`, `ruby`, `npm` or `npx`, so a directive planted in a table comment cannot run code unprompted.
 - **Client meta-commands:** `query-db` and `analyze-db` refuse psql/mysql `\` commands, sqlite3 `.` commands, mysql
   `system`/`source` and mongosh `require(`/`load(`/`process.`, which run commands or touch local files.
 - **Credentials:** the DBHub servers receive their connection string through the `DSN` environment variable, never on
@@ -454,6 +461,7 @@ control; the keyword scan around it is a model obligation.
 | An MCP server ships a bad or hostile release | Whatever that server's credentials allow | Accepted risk: nothing is version-pinned, by choice. The two individually maintained servers (`appstore`, `playstore`) are the sharpest edge |
 | A workflow script gets a syntax error | It can never be loaded, and cannot be caught by importing it | `check-workflow-syntax.js` wraps it in the harness shape and runs `node --check` in CI |
 | A skill, manifest or documented path drifts | Broken plugin metadata or dead `${CLAUDE_PLUGIN_ROOT}` references | `check-repo-consistency.js` fails CI on manifest disagreement, missing frontmatter, an unresolvable path, or an unused keyword |
+| A skill pre-approves a utility that runs or deletes anything (`xargs <cmd>`, `find -exec`, awk `system()`, `sed -i`, `rm`) | A prompt-injected session executes or deletes without a permission prompt | `check-repo-consistency.js` fails CI on `Bash(xargs:*)`-style grants; `rm` and `sed` are granted only as the exact documented command, `find` and `awk` only with a fixed path or program |
 
 ## Build and verification
 

@@ -1,7 +1,7 @@
 ---
 name: appstore
 description: Manage App Store Connect apps, builds, distribution, or Xcode Cloud. Use when the user wants to check builds, manage TestFlight beta groups and testers, read or respond to App Store reviews, manage in-app purchases and their price schedules, list app versions, check app status, list Xcode Cloud workflows or build runs, start an Xcode Cloud build, or investigate Xcode Cloud build failures, logs, and test results.
-allowed-tools: Bash(jq:*), Bash(curl:*), Bash(mktemp:*), Bash(unzip:*), Bash(find:*), Bash(xcrun:*), Bash(command -v asc:*), Bash(env ASC_TELEMETRY_DISABLED=1 asc:*), mcp__appstore__*, mcp__plugin_co-dev_appstore__*
+allowed-tools: Bash(jq:*), Bash(curl:*), Bash(mktemp:*), Bash(unzip:*), Bash(find "$DIR/out" -maxdepth 3 -name:*), Bash(xcrun:*), Bash(command -v asc:*), Bash(env ASC_TELEMETRY_DISABLED=1 asc:*), mcp__appstore__*, mcp__plugin_co-dev_appstore__*
 ---
 
 # App Store Connect
