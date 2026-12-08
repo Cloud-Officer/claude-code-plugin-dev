@@ -1,7 +1,7 @@
 ---
 name: code-review-deep
 description: "Exhaustive multi-phase code audit using parallel agents (security, dependencies, code quality, infrastructure, tests, and more). Use when the user wants a deep or thorough code review, a comprehensive audit, a security-and-quality sweep of a repo or subsystem, or a multi-agent review that goes beyond the current diff. Optionally scoped to a path or subsystem."
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(jq:*), Bash(awk:*), Bash(cat:*), Bash(date:*), Bash(echo:*), Bash(find:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(rm:*), Bash(sed:*), Bash(shasum:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(xargs:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__context7__*, mcp__plugin_co-dev_context7__*, mcp__cookieyes__list_domains, mcp__cookieyes__get_embed_code
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(jq:*), Bash(cat:*), Bash(date:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(rm -f docs/code-review.md), Bash(shasum:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__context7__*, mcp__plugin_co-dev_context7__*, mcp__cookieyes__list_domains, mcp__cookieyes__get_embed_code
 ---
 
 # Deep Code Review (Workflow-Orchestrated)
@@ -53,9 +53,9 @@ Before any analysis, check if `docs/code-review.md` exists. If it does, and **th
 > 1. **Use existing report** — Skip analysis, summarize findings, await further instructions (e.g., "create issues").
 > 2. **Delete and re-run full analysis** — Remove existing report and proceed.
 
-If the user chooses to re-run, delete the file and continue to Step 2.
+If the user chooses to re-run, delete the file with exactly `rm -f docs/code-review.md` (the only `rm` this skill pre-approves) and continue to Step 2.
 
-**When the invocation is not interactive, do not ask: delete `docs/code-review.md` and continue to Step 2.** A headless caller — `claude --output-format text -p … </dev/null`, or any caller whose prompt says to run non-interactively and never ask a question — cannot answer, and both outcomes it can reach are wrong: stopping here, or reusing a report the caller re-ran precisely because it had aged out, which is then reported as a fresh review and filed as issues. A caller that wants the existing report reused says so in its prompt; regeneration is the default for every other non-interactive run.
+**When the invocation is not interactive, do not ask: delete it the same way and continue to Step 2.** A headless caller — `claude --output-format text -p … </dev/null`, or any caller whose prompt says to run non-interactively and never ask a question — cannot answer, and both outcomes it can reach are wrong: stopping here, or reusing a report the caller re-ran precisely because it had aged out, which is then reported as a fresh review and filed as issues. A caller that wants the existing report reused says so in its prompt; regeneration is the default for every other non-interactive run.
 
 ---
 

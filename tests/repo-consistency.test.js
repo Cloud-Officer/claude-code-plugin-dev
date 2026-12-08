@@ -13,7 +13,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-consistency-'))
 
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-function fixture(name, edit = () => {}, editAgent = text => text) {
+function fixture(name, edit = () => {}, editAgent = text => text, editSkills = {}) {
   const dir = path.join(tmp, name)
 
   for (const entry of COPIED) fs.cpSync(path.join(ROOT, entry), path.join(dir, entry), { recursive: true })
@@ -25,6 +25,10 @@ function fixture(name, edit = () => {}, editAgent = text => text) {
   edit(plugin, marketplace.plugins.find(entry => entry.name === plugin.name))
   const agentFile = path.join(dir, 'agents', 'context-researcher.md')
   fs.writeFileSync(agentFile, editAgent(fs.readFileSync(agentFile, 'utf8')))
+  for (const [skill, editSkill] of Object.entries(editSkills)) {
+    const skillFile = path.join(dir, 'skills', skill, 'SKILL.md')
+    fs.writeFileSync(skillFile, editSkill(fs.readFileSync(skillFile, 'utf8')))
+  }
   fs.writeFileSync(path.join(manifests, 'plugin.json'), JSON.stringify(plugin, null, 2))
   fs.writeFileSync(path.join(manifests, 'marketplace.json'), JSON.stringify(marketplace, null, 2))
 
@@ -81,5 +85,60 @@ describe('check-repo-consistency.js agents', () => {
 
     assert.equal(result.status, 1)
     assert.match(result.stderr, /frontmatter tools is missing/)
+  })
+})
+
+function grant(...tools) {
+  return { aws: text => text.replace('allowed-tools: ', 'allowed-tools: ' + tools.join(', ') + ', ') }
+}
+
+describe('check-repo-consistency.js wildcard utility grants', () => {
+  for (const tool of ['Bash(xargs:*)', 'Bash(xargs -P 8:*)', 'Bash(env:*)', 'Bash(env FOO=1:*)', 'Bash(timeout -k 10 300:*)', 'Bash(gtimeout *)']) {
+    it('fails when a skill grants the exec wrapper ' + tool, () => {
+      const result = fixture('wrapper-' + tool.replace(/\W+/g, '-'), () => {}, text => text, grant(tool))
+
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes('skills/aws/SKILL.md: allowed-tools grants ' + tool + ' — '), result.stderr)
+      assert.match(result.stderr, /would run any command/)
+    })
+  }
+
+  for (const tool of ['Bash(rm:*)', 'Bash(rm -f /tmp/*)', 'Bash(sed:*)', "Bash(sed 's/a/b/':*)"]) {
+    it('fails when a skill grants ' + tool + ' by wildcard', () => {
+      const result = fixture('exact-' + tool.replace(/\W+/g, '-'), () => {}, text => text, grant(tool))
+
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes('grants ' + tool + ' — grant ' + /^Bash\(([a-z]+)/.exec(tool)[1] + ' only as one exact command'), result.stderr)
+    })
+  }
+
+  for (const tool of ['Bash(find:*)', 'Bash(find -L:*)', 'Bash(awk:*)', "Bash(awk -F'\\t':*)"]) {
+    it('fails when a skill grants the unscoped ' + tool, () => {
+      const result = fixture('scripted-' + tool.replace(/\W+/g, '-'), () => {}, text => text, grant(tool))
+
+      assert.equal(result.status, 1)
+      assert.ok(result.stderr.includes('grants ' + tool + ' — '), result.stderr)
+      assert.match(result.stderr, /scope it to the documented invocation/)
+    })
+  }
+
+  it('passes exact rm and sed grants and wrappers or scripts scoped to a fixed command', () => {
+    const result = fixture('scoped', () => {}, text => text, grant('Bash(rm -f docs/code-review.md)', "Bash(sed 's@^a@@')", 'Bash(env)', 'Bash(env LC_ALL=C sort:*)', 'Bash(timeout -k 10 300 npm:*)', 'Bash(xargs -n1 grep:*)', 'Bash(find . -name:*)', "Bash(awk '{printf \"%s\",$0}':*)"))
+
+    assert.equal(result.status, 0, result.stderr)
+  })
+
+  it('does not split a grant on a comma inside its parentheses', () => {
+    const result = fixture('comma', () => {}, text => text, grant('Bash(env A=1,B=2:*)'))
+
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('grants Bash(env A=1,B=2:*) — '), result.stderr)
+  })
+
+  it('fails when an agent grants a wildcard exec wrapper', () => {
+    const result = fixture('agent-xargs', () => {}, text => text.replace('tools: Read,', 'tools: Read, Bash(xargs:*),'))
+
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /agents\/context-researcher\.md: tools grants Bash\(xargs:\*\)/)
   })
 })

@@ -1,7 +1,7 @@
 ---
 name: xcode
 description: Build, run, test, debug or inspect an iOS, macOS, watchOS, tvOS or visionOS project locally in Xcode. Use when the user wants to build the app, fix compile errors, list or switch schemes, run destinations or test plans, run tests on a simulator or device, run the app, read console or build logs, run LLDB commands, render a SwiftUI preview, drive the simulator UI, edit build settings, entitlements or Info.plist keys, translate a String Catalog, search Apple Developer documentation, or look at Apple's crash and field performance reports for the app.
-allowed-tools: Bash(xcrun:*), Bash(xcodebuild:*), Bash(timeout:*), Bash(gtimeout:*), Bash(mktemp:*), Bash(tail:*), Bash(echo:*), Bash(command -v xcodebuild:*), Bash(ls:*), Bash(cat:*), Read, Glob, Grep, mcp__xcode__*, mcp__plugin_co-dev_xcode__*
+allowed-tools: Bash(xcrun:*), Bash(xcodebuild:*), Bash(mktemp:*), Bash(tail:*), Bash(echo:*), Bash(command -v xcodebuild:*), Bash(ls:*), Bash(cat:*), Read, Glob, Grep, mcp__xcode__*, mcp__plugin_co-dev_xcode__*
 ---
 
 # Xcode

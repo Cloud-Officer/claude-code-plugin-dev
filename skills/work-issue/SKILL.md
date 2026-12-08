@@ -1,7 +1,7 @@
 ---
 name: work-issue
 description: "Implement one or more GitHub issues or Jira tickets end-to-end — explore, design, implement, and open a PR. Multiple issues run in parallel. Use whenever code changes are made for a GitHub issue number or Jira key — the user wants to work on, fix, implement, resolve, tackle, or investigate-and-fix an issue or ticket, picks tickets to fix after a triage, sprint listing, or investigation, or takes a GitHub issue or Jira key from description to pull request. Use it instead of creating branches or git worktrees by hand."
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(awk:*), Bash(cat:*), Bash(echo:*), Bash(grep:*), Bash(jq:*), Bash(sed:*), Bash(tr:*), Bash(*/skills/work-issue/scripts/proof.js*), Bash(xcrun simctl:*), Bash(adb:*), Bash(emulator:*), Bash(ffmpeg:*), Read, Edit, Write, Glob, Grep, TodoWrite, Agent, Workflow, Skill, AskUserQuestion, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__atlassian__*, mcp__figma__*
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(awk -v b="refs/heads/$BRANCH" '$1=="worktree"{p=substr($0,10)} $1=="branch" && $2==b{print p}'), Bash(cat:*), Bash(echo:*), Bash(grep:*), Bash(jq:*), Bash(sed 's@^refs/remotes/origin/@@'), Bash(tr:*), Bash(*/skills/work-issue/scripts/proof.js*), Bash(xcrun simctl:*), Bash(adb:*), Bash(emulator:*), Bash(ffmpeg:*), Read, Edit, Write, Glob, Grep, TodoWrite, Agent, Workflow, Skill, AskUserQuestion, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__atlassian__*, mcp__figma__*
 ---
 
 ## Arguments
