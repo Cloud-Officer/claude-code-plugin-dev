@@ -1,7 +1,7 @@
 ---
 name: twilio
 description: Manage a Twilio account with full read/write access through its REST API. Use when the user wants to send, schedule, cancel, redact or look up an SMS, MMS or WhatsApp message; find out why a message or call failed or was not delivered; place, redirect, end or look up a phone call; list, download or delete call recordings and transcriptions; search for, buy, configure or release phone numbers; manage Messaging Services and their sender pools; create Verify services or send and check a verification code (OTP); look up a phone number's carrier, line type or caller name with Lookup; manage Conversations, their participants and messages; read the account balance, usage records, pricing or debugger alerts and manage usage triggers; or manage subaccounts and API keys in Twilio. For Twilio SendGrid email, use the sendgrid skill instead.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(awk 'NR>1{printf "\n"}{printf "%s",$0}':*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(printenv:*), Bash(grep:*), Bash(echo:*), Bash(awk 'NR>1{printf "\n"}{printf "%s",$0}':*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Read
 ---
 
 # Twilio
@@ -32,7 +32,7 @@ All of them come from the repo's `.envrc` through direnv, so each directory can 
 Check the credentials are present without printing them, and read the non-secret settings:
 
 ```bash
-env | grep -q '^TWILIO_ACCOUNT_SID=.' && echo "TWILIO_ACCOUNT_SID set" || echo "TWILIO_ACCOUNT_SID missing"; if env | grep -q '^TWILIO_API_KEY=.'; then env | grep -q '^TWILIO_API_SECRET=.' && echo "auth: API key" || echo "TWILIO_API_SECRET missing"; else env | grep -q '^TWILIO_AUTH_TOKEN=.' && echo "auth: auth token" || echo "no credentials"; fi; echo "region=${TWILIO_REGION:-us1} edge=${TWILIO_EDGE:-none}"
+printenv TWILIO_ACCOUNT_SID | grep -q . && echo "TWILIO_ACCOUNT_SID set" || echo "TWILIO_ACCOUNT_SID missing"; if printenv TWILIO_API_KEY | grep -q .; then printenv TWILIO_API_SECRET | grep -q . && echo "auth: API key" || echo "TWILIO_API_SECRET missing"; else printenv TWILIO_AUTH_TOKEN | grep -q . && echo "auth: auth token" || echo "no credentials"; fi; echo "region=${TWILIO_REGION:-us1} edge=${TWILIO_EDGE:-none}"
 ```
 
 If anything is missing, stop and tell the user to add `export TWILIO_ACCOUNT_SID="AC..."` plus either

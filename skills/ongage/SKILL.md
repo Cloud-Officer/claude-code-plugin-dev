@@ -1,7 +1,7 @@
 ---
 name: ongage
 description: Manage the Ongage email marketing platform with full read/write access through its REST API. Use when the user wants to look up, add, update, unsubscribe, resubscribe or delete contacts; manage Ongage lists, list fields, segments, suppression lists, imports or exports; create, schedule, pause, cancel or duplicate campaigns (mailings); manage email and SMS messages, templates, tags or images; send a transactional email or SMS; manage events and triggers; pull campaign, contact-activity, aggregate or automation-workflow analytics; validate an email address; or check ESP connections in Ongage.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(tr:*), Bash(unzip:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(printenv:*), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(tr:*), Bash(unzip:*), Read
 ---
 
 # Ongage
@@ -28,7 +28,7 @@ user behind the key should be an **Admin** or **General User** with access to th
 Check the key is present without printing it:
 
 ```bash
-env | grep -q '^ONGAGE_API_KEY=.' && echo "ONGAGE_API_KEY set" || echo "ONGAGE_API_KEY missing"
+printenv ONGAGE_API_KEY | grep -q . && echo "ONGAGE_API_KEY set" || echo "ONGAGE_API_KEY missing"
 ```
 
 If it is missing, stop and tell the user to add `export ONGAGE_API_KEY="..."` to the repo's `.envrc` and run

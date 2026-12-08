@@ -1,7 +1,7 @@
 ---
 name: sendgrid
 description: Manage Twilio SendGrid with full read/write access through its v3 REST API. Use when the user wants to send an email or a test email, create or check a batch ID, or cancel, pause or resume a scheduled send; look up, add, update, search, import, export or delete Marketing Campaigns contacts; manage SendGrid lists, segments, custom fields, single sends, marketing senders, designs or dynamic transactional templates; manage bounces, blocks, spam reports, invalid emails, global unsubscribes or unsubscribe (suppression) groups; pull global, category, mailbox-provider, device, geo, subuser, single-send or automation stats, Email Activity or Email Logs; manage API keys, scopes, teammates, subusers, SSO, alerts, the user profile or IP access management; set up domain authentication, link branding, reverse DNS, IP addresses, IP pools or IP warmup; manage verified senders; configure mail settings, tracking settings, Enforced TLS, the Event Webhook or Inbound Parse; erase recipient data; or validate email addresses in SendGrid.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(tr:*), Bash(gzip:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(printenv:*), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(tr:*), Bash(gzip:*), Read
 ---
 
 # SendGrid
@@ -30,7 +30,7 @@ All four come from the repo's `.envrc` through direnv, so each directory can poi
 Check the key is present without printing it, and read the two non-secret settings:
 
 ```bash
-env | grep -q '^SENDGRID_API_KEY=.' && echo "SENDGRID_API_KEY set" || echo "SENDGRID_API_KEY missing"; echo "region=${SENDGRID_REGION:-global} on_behalf_of=${SENDGRID_ON_BEHALF_OF:-none}"; env | grep -q '^SENDGRID_VALIDATION_API_KEY=.' && echo "SENDGRID_VALIDATION_API_KEY set" || echo "SENDGRID_VALIDATION_API_KEY unset"
+printenv SENDGRID_API_KEY | grep -q . && echo "SENDGRID_API_KEY set" || echo "SENDGRID_API_KEY missing"; echo "region=${SENDGRID_REGION:-global} on_behalf_of=${SENDGRID_ON_BEHALF_OF:-none}"; printenv SENDGRID_VALIDATION_API_KEY | grep -q . && echo "SENDGRID_VALIDATION_API_KEY set" || echo "SENDGRID_VALIDATION_API_KEY unset"
 ```
 
 If the key is missing, stop and tell the user to add `export SENDGRID_API_KEY="..."` to the repo's `.envrc` and run

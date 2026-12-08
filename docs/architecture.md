@@ -369,7 +369,11 @@ payload*, as a `data_notice` field on the returned object, so the rendering step
 This is the repository's principal defence against prompt injection from a reviewed repository, a Jira ticket or a web
 page, and it is entirely prompt-level. Nothing in this repository can enforce it. It is worth stating plainly that the
 `allowed-tools` grant in a skill's frontmatter is the only control here that is a configuration guarantee, and it
-constrains the *skill's* session — not the tools available to an agent the workflow dispatches.
+constrains the *skill's* session — not the tools available to an agent the workflow dispatches. No skill grants a
+command-running wrapper (`env`, `timeout`, `gtimeout`, `nohup`, `sudo` and the like) on its own, because `Bash(env:*)`
+also matches `env sh -c '...'`; a wrapper is granted only together with the command it runs, as in `xcode`'s
+`Bash(timeout -k 10 900 xcodebuild:*)`. Credential presence checks use `printenv NAME`, and `tests/skill-allowed-tools.test.js`
+enforces both.
 
 ### Database read/write authorization (AWS account permissions, outside the plugin)
 
