@@ -333,3 +333,107 @@ test('the broker serves only 1Password references and stops on request', async (
     assert.strictEqual(fs.existsSync(sock), false)
   })
 })
+
+const http = require('node:http')
+
+const WEB = { PROOF_BACKEND: 'local-dev', PROOF_LOGIN: 'password', PROOF_WEB_URL: 'http://127.0.0.1:1', PROOF_ACCOUNTS: 'admin=qa@example.com', PROOF_PASSWORD_ADMIN: 'op://QA/compliance/password' }
+const OTPAUTH = 'otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Test'
+
+test('shots are name=path with an optional script, or a branch switch', () => {
+  assert.deepStrictEqual(proof.parseShots(['admin-01-index=/boardings', '@issue-12', 'admin-02-form=/cpars/new#' + encodeURIComponent('document.title="x"')]), [
+    { name: 'admin-01-index', path: '/boardings', script: null },
+    { branch: 'issue-12' },
+    { name: 'admin-02-form', path: '/cpars/new', script: 'document.title="x"' },
+  ])
+  assert.throws(() => proof.parseShots([]), /at least one shot/)
+  assert.throws(() => proof.parseShots(['../x=/a']), /is not <name>/)
+  assert.throws(() => proof.parseShots(['x=https://evil.example/']), /is not <name>/)
+  assert.throws(() => proof.parseShots(['@a..b']), /not a branch/)
+})
+
+test('Chrome runs without its sandbox only on Linux CI runners', () => {
+  assert.ok(proof.chromeArgs('/p', { platform: 'linux', env: { CI: 'true' } }).includes('--no-sandbox'))
+  assert.ok(!proof.chromeArgs('/p', { platform: 'linux', env: {} }).includes('--no-sandbox'))
+  assert.ok(!proof.chromeArgs('/p', { platform: 'darwin', env: { CI: 'true' } }).includes('--no-sandbox'))
+  assert.strictEqual(proof.chromeArgs('/p', { platform: 'darwin', env: {} }).at(-1), 'about:blank')
+})
+
+test('capture-web refuses production and forbidden hosts before reading any secret', async () => {
+  const out = tmp()
+  const secretValue = () => { throw new Error('secret read') }
+  await assert.rejects(proof.captureWeb({ ...WEB, PROOF_BACKEND: 'production' }, { plan: 'admin', out, signInPath: '/s', shots: ['a=/'] }, { secretValue }), /production/)
+  await assert.rejects(proof.captureWeb({ ...WEB, PROOF_FORBIDDEN_HOSTS: '127.0.0.1' }, { plan: 'admin', out, signInPath: '/s', shots: ['a=/'] }, { secretValue }), /FORBIDDEN_HOSTS/)
+  await assert.rejects(proof.captureWeb(WEB, { plan: 'admin', out, shots: ['a=/'] }, { secretValue }), /--sign-in/)
+  await assert.rejects(proof.captureWeb(WEB, { plan: 'admin', out, signInPath: '/s', shots: ['bad'] }, { secretValue }), /is not <name>/)
+})
+
+function fakeApp() {
+  const sessions = new Set()
+  const page = body => '<!doctype html><html><body>' + body + '</body></html>'
+  return http.createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      const form = new URLSearchParams(body)
+      const sid = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1]
+      const send = (html, headers = {}) => { res.writeHead(200, { 'content-type': 'text/html', ...headers }); res.end(page(html)) }
+      const redirect = (to, headers = {}) => { res.writeHead(302, { location: to, ...headers }); res.end() }
+      if (req.url === '/sign_in' && req.method === 'GET') return send('<form method="post" action="/sign_in"><input type="email" name="user[email]"><input type="password" name="user[password]"><button>Sign in</button></form>')
+      if (req.url === '/sign_in') {
+        if (form.get('user[email]') === 'qa@example.com' && form.get('user[password]') === 'pw with spaces') return redirect('/two_factor', { 'set-cookie': 'pending=1; Path=/' })
+        return redirect('/sign_in')
+      }
+      if (req.url === '/two_factor' && req.method === 'GET') return send('<form method="post" action="/two_factor"><input name="user[otp_attempt]" autocomplete="one-time-code"><button>Verify</button></form>')
+      if (req.url === '/two_factor') {
+        const now = Date.now()
+        const ok = [now - 30000, now, now + 30000].some(t => proof.totp(OTPAUTH, t) === form.get('user[otp_attempt]'))
+        if (!ok) return redirect('/two_factor')
+        const id = String(sessions.size + 1)
+        sessions.add(id)
+        return redirect('/home', { 'set-cookie': 'sid=' + id + '; Path=/' })
+      }
+      if (!sessions.has(sid)) return redirect('/sign_in')
+      return send('<h1>Signed in</h1><input type="checkbox" id="c">')
+    })
+  })
+}
+
+const chrome = (() => {
+  try {
+    return proof.chromePath(process.env)
+  } catch {
+    return null
+  }
+})()
+
+test('capture-web signs in with password and TOTP once and captures every shot', { skip: !chrome && 'no Chrome on this machine' }, async () => {
+  const server = fakeApp()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const out = tmp()
+  const reads = []
+  const secretValue = async (raw, env, plan, kind) => { reads.push(kind); return kind === 'otp' ? proof.totp(OTPAUTH) : 'pw with spaces' }
+  try {
+    const env = { ...WEB, PROOF_LOGIN: 'password+totp', PROOF_TOTP_ADMIN: 'op://QA/compliance/one-time password', PROOF_WEB_URL: 'http://127.0.0.1:' + server.address().port }
+    const result = await proof.captureWeb(env, { plan: 'admin', out, signInPath: '/sign_in', shots: ['admin-01-home=/home', 'admin-02-ticked=/home#' + encodeURIComponent('document.getElementById("c").click()')] }, { secretValue })
+    assert.deepStrictEqual(reads, ['password', 'otp'])
+    assert.strictEqual(result.signed_in, '/home')
+    assert.deepStrictEqual(result.shots.map(s => [path.basename(s.file), s.path]), [['admin-01-home.png', '/home'], ['admin-02-ticked.png', '/home']])
+    assert.ok(fs.readFileSync(path.join(out, 'admin-01-home.png')).subarray(1, 4).equals(Buffer.from('PNG')))
+
+    const session = path.join(out, 'session.json')
+    await proof.captureWeb(env, { plan: 'admin', out, signInPath: '/sign_in', session, shots: ['admin-03-home=/home'] }, { secretValue })
+    assert.deepStrictEqual(reads, ['password', 'otp', 'password', 'otp'])
+    assert.strictEqual(fs.statSync(session).mode & 0o777, 0o600)
+    const again = await proof.captureWeb(env, { plan: 'admin', out, signInPath: '/sign_in', session, shots: ['admin-04-home=/home'] }, { secretValue: () => { throw new Error('secret read again') } })
+    assert.deepStrictEqual(again.shots.map(s => s.path), ['/home'])
+    fs.writeFileSync(session, '[]')
+    await assert.rejects(proof.captureWeb(env, { plan: 'admin', out, signInPath: '/sign_in', session, shots: ['x=/home'] }, { secretValue: () => { throw new Error('secret read again') } }), /session has expired/)
+
+    const wrong = async (raw, e, plan, kind) => kind === 'otp' ? proof.totp(OTPAUTH) : 'nope'
+    await assert.rejects(proof.captureWeb(env, { plan: 'admin', out, signInPath: '/sign_in', shots: ['x=/home'] }, { secretValue: wrong }), /sign-in was rejected/)
+    const passwordOnly = { ...env, PROOF_LOGIN: 'password', PROOF_TOTP_ADMIN: '' }
+    await assert.rejects(proof.captureWeb(passwordOnly, { plan: 'admin', out, signInPath: '/sign_in', shots: ['x=/home'] }, { secretValue }), /PROOF_LOGIN=password\+totp/)
+  } finally {
+    server.close()
+  }
+})

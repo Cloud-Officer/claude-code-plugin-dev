@@ -588,6 +588,201 @@ function shrink(files, { width = 390, has = bin => spawnSync('/usr/bin/which', [
   return done
 }
 
+const SHOT = /^([A-Za-z0-9][A-Za-z0-9._-]{0,90})=(\/[^#\s]*)(?:#(.+))?$/
+const GIT_BRANCH = /^@([A-Za-z0-9][A-Za-z0-9._/-]{0,200})$/
+const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="code" i]'
+
+function parseShots(specs) {
+  if (!Array.isArray(specs) || !specs.length) fail('list at least one shot: <name>=<path>[#<url-encoded script>] or @<branch>')
+  return specs.map(spec => {
+    const branch = GIT_BRANCH.exec(String(spec))
+    if (branch) {
+      if (branch[1].includes('..')) fail('branch ' + JSON.stringify(branch[1]) + ' is not a branch name')
+      return { branch: branch[1] }
+    }
+    const shot = SHOT.exec(String(spec))
+    if (!shot) fail('shot ' + JSON.stringify(spec) + ' is not <name>=<path>[#<url-encoded script>] or @<branch>')
+    let script = null
+    if (shot[3] !== undefined) {
+      try {
+        script = decodeURIComponent(shot[3])
+      } catch {
+        fail('the script of shot ' + JSON.stringify(shot[1]) + ' is not URL-encoded')
+      }
+    }
+    return { name: shot[1], path: shot[2], script }
+  })
+}
+
+function chromePath(env, { exists = file => fs.existsSync(file), which = bin => spawnSync('/usr/bin/which', [bin], { encoding: 'utf8' }) } = {}) {
+  if (env.PROOF_CHROME) return env.PROOF_CHROME
+  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  if (exists(mac)) return mac
+  for (const bin of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    const out = which(bin)
+    if (out.status === 0 && String(out.stdout).trim()) return String(out.stdout).trim()
+  }
+  return fail('no Chrome found: set PROOF_CHROME')
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+function chromeArgs(profile, { platform = process.platform, env = process.env } = {}) {
+  const args = ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-gpu']
+  if (platform === 'linux' && env.CI) args.push('--no-sandbox')
+  return [...args, 'about:blank']
+}
+
+async function launchChrome(binary) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-chrome-'))
+  const child = require('node:child_process').spawn(binary, chromeArgs(profile), { stdio: ['ignore', 'ignore', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+  let gone = false
+  const exited = new Promise(resolve => child.once('exit', () => { gone = true; resolve() }))
+  const close = async () => {
+    child.kill()
+    await Promise.race([exited, sleep(5000)])
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  }
+  try {
+    let port = null
+    for (let i = 0; i < 300 && !port && !gone; i++) {
+      await sleep(100)
+      const file = path.join(profile, 'DevToolsActivePort')
+      if (fs.existsSync(file)) port = Number(fs.readFileSync(file, 'utf8').split('\n')[0]) || null
+    }
+    if (!port) fail('Chrome did not start' + (stderr.trim() ? ': ' + stderr.trim().split('\n').slice(-3).join(' | ') : ''))
+    const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+    const page = pages.find(p => p.type === 'page')
+    if (!page) fail('Chrome has no page')
+    if (typeof globalThis.WebSocket !== 'function') fail('capture-web needs Node 22 or later (built-in WebSocket)')
+    const ws = new globalThis.WebSocket(page.webSocketDebuggerUrl)
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('cannot reach Chrome')) })
+    let id = 0
+    const pending = new Map()
+    ws.onmessage = message => {
+      const data = JSON.parse(message.data)
+      if (data.id && pending.has(data.id)) {
+        pending.get(data.id)(data)
+        pending.delete(data.id)
+      }
+    }
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const n = ++id
+      const timer = setTimeout(() => { pending.delete(n); reject(new Error('Chrome did not answer ' + method)) }, 30000)
+      pending.set(n, data => { clearTimeout(timer); resolve(data.result ?? {}) })
+      ws.send(JSON.stringify({ id: n, method, params }))
+    })
+    return { send, close: async () => { ws.close(); await close() } }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+function browserPage(send) {
+  const evaluate = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value
+  const settle = async () => {
+    for (let i = 0; i < 60; i++) {
+      await sleep(250)
+      if (await evaluate('document.readyState') === 'complete') break
+    }
+    await sleep(750)
+  }
+  const go = async url => {
+    await send('Page.navigate', { url })
+    await settle()
+  }
+  const fill = (selector, value) => evaluate('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(el, ' + JSON.stringify(value) + '); el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true })()')
+  const submit = async selector => {
+    const before = await evaluate('location.href')
+    await evaluate('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); el.form.requestSubmit() })()')
+    for (let i = 0; i < 60; i++) {
+      await sleep(250)
+      if (await evaluate('location.href') !== before) break
+    }
+    await settle()
+  }
+  const has = async selector => Boolean(await evaluate('!!document.querySelector(' + JSON.stringify(selector) + ')'))
+  return { evaluate, go, fill, submit, has }
+}
+
+async function signIn(page, base, signInPath, email, secretOf) {
+  await page.go(new URL(signInPath, base).href)
+  if (!(await page.has('input[type="password"]'))) fail('no password field at ' + signInPath + ': check --sign-in')
+  if (!(await page.fill('input[type="email"], input[name*="email" i]', email))) fail('no email field at ' + signInPath)
+  await page.fill('input[type="password"]', await secretOf('password'))
+  await page.submit('input[type="password"]')
+  if (!(await page.has('input[type="password"]')) && await page.has(OTP_INPUT)) {
+    await page.fill(OTP_INPUT, await secretOf('otp'))
+    await page.submit(OTP_INPUT)
+  }
+  const at = new URL(await page.evaluate('location.href'))
+  if (at.pathname === new URL(signInPath, base).pathname || await page.has('input[type="password"]') || await page.has(OTP_INPUT)) {
+    fail('sign-in was rejected (still on ' + at.pathname + '): check PROOF_ACCOUNTS and the 1Password item; do not retry')
+  }
+  return at.pathname
+}
+
+async function captureWeb(rawEnv, { profile, plan, out, width = 1280, signInPath, shots, session, cwd = process.cwd() }, deps = {}) {
+  const env = scoped(rawEnv, profile)
+  const url = env.PROOF_WEB_URL
+  if (!url) fail('PROOF_WEB_URL is not set')
+  if (PROD.test(String(env.PROOF_BACKEND ?? ''))) fail('PROOF_BACKEND is production')
+  if (forbidden(env, url)) fail('PROOF_WEB_URL is on a host in PROOF_FORBIDDEN_HOSTS')
+  const signInAt = signInPath || env.PROOF_WEB_SIGN_IN
+  if (!signInAt || !String(signInAt).startsWith('/')) fail('pass --sign-in <path> or set PROOF_WEB_SIGN_IN (for example /users/sign_in)')
+  if (!out || !fs.statSync(out, { throwIfNoEntry: false })?.isDirectory()) fail('--out must be an existing folder')
+  const steps = parseShots(shots)
+  const email = account(env, plan)
+  const saved = session && fs.existsSync(session) ? JSON.parse(fs.readFileSync(session, 'utf8')) : null
+  const secretOf = async kind => {
+    if (kind === 'otp' && !env['PROOF_TOTP_' + suffix(plan)]) fail('the app asks for a one-time code: set PROOF_LOGIN=password+totp and PROOF_TOTP_' + suffix(plan))
+    return (deps.secretValue ?? secretValue)(rawEnv, env, plan, kind)
+  }
+  const browser = await (deps.launch ?? launchChrome)(chromePath(env, deps))
+  const done = []
+  let branch = null
+  try {
+    await browser.send('Page.enable')
+    await browser.send('Runtime.enable')
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: Number(width) || 1280, height: 900, deviceScaleFactor: 1, mobile: false })
+    await browser.send('Network.enable')
+    const page = browserPage(browser.send)
+    let landed
+    if (saved) {
+      await browser.send('Network.setCookies', { cookies: saved })
+      await page.go(url)
+      landed = new URL(await page.evaluate('location.href')).pathname
+      if (landed === new URL(signInAt, url).pathname) fail('the saved session has expired: delete ' + session + ' to sign in again, which asks for 1Password approval')
+    } else {
+      landed = await signIn(page, url, signInAt, email, secretOf)
+      if (session) fs.writeFileSync(session, JSON.stringify((await browser.send('Network.getAllCookies')).cookies ?? []), { mode: 0o600 })
+    }
+    for (const step of steps) {
+      if (step.branch) {
+        git(cwd, ['checkout', '-q', step.branch])
+        branch = step.branch
+        await sleep(Number(deps.reloadMs ?? 4000))
+        continue
+      }
+      await page.go(new URL(step.path, url).href)
+      if (step.script) {
+        await page.evaluate(step.script)
+        await sleep(800)
+      }
+      const shot = await browser.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
+      const file = path.join(out, step.name + '.png')
+      fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
+      done.push({ file, path: new URL(await page.evaluate('location.href')).pathname, branch })
+    }
+    return { signed_in: landed, shots: done, branch }
+  } finally {
+    await browser.close()
+  }
+}
+
 function flags(argv) {
   const out = { _: [] }
   for (let i = 0; i < argv.length; i++) {
@@ -632,6 +827,7 @@ async function main(argv, rawEnv = process.env) {
       return new Promise(() => {})
     }
     case 'account': return { email: account(env, f._[0]) }
+    case 'capture-web': return captureWeb(rawEnv, { profile: f.profile === true ? undefined : f.profile, plan: f.account, out: f.out, width: f.width, signInPath: f['sign-in'], session: f.session === true ? undefined : f.session, shots: f._ })
     case 'extract': return extract(env, readStdin(), { to: f.to, since: f.since }) ?? { code: null, link: null }
     case 'rewrite': return { link: rewrite(env, f._[0], f.platform === true ? undefined : f.platform) }
     case 'lock': {
@@ -651,7 +847,7 @@ async function main(argv, rawEnv = process.env) {
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
   }
 }
 
@@ -664,4 +860,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { config, scoped, forbidden, secret, secretValue, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
