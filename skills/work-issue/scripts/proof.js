@@ -242,6 +242,7 @@ function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => proc
   const pid = sessionPid(env)
   const sock = brokerSocket(env)
   const started = now()
+  const allowed = new Set(secretRefs(env))
   const values = new Map()
   const failed = new Map()
 
@@ -276,7 +277,7 @@ function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => proc
         return stop(0)
       }
       const ref = String(request?.ref ?? '')
-      if (!OP_REF.test(ref)) return conn.end(JSON.stringify({ error: 'not a 1Password op:// reference' }) + '\n')
+      if (!allowed.has(ref)) return conn.end(JSON.stringify({ error: 'not a PROOF_* reference of this session' }) + '\n')
       resolve([ref])
       conn.end(JSON.stringify(values.has(ref) ? { value: values.get(ref) } : { error: failed.get(ref) }) + '\n')
     })
@@ -300,7 +301,7 @@ function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => proc
       timer.unref?.()
       process.once?.('SIGTERM', () => stop(0))
       ready({ sock, stop })
-      setImmediate(() => resolve(secretRefs(env)))
+      setImmediate(() => resolve([...allowed]))
     })
     server.once('error', error => {
       if (error.code !== 'EADDRINUSE') return reject(error)

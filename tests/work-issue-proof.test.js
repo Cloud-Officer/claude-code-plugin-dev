@@ -326,7 +326,9 @@ test('the broker serves only 1Password references and stops on request', async (
   await withBroker(run, async (env, start) => {
     await start()
     const sock = proof.brokerSocket(env)
-    assert.deepStrictEqual(await proof.ask(sock, { ref: '/etc/passwd' }, 5000), { error: 'not a 1Password op:// reference' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: '/etc/passwd' }, 5000), { error: 'not a PROOF_* reference of this session' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://Private/bank/password' }, 5000), { error: 'not a PROOF_* reference of this session' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://QA/admin/password' }, 5000), { value: 'v' })
     assert.deepStrictEqual(await proof.ask(sock, { stop: true }, 5000), { stopped: true })
     assert.strictEqual(fs.existsSync(sock), false)
   })
