@@ -142,3 +142,28 @@ describe('check-repo-consistency.js wildcard utility grants', () => {
     assert.match(result.stderr, /agents\/context-researcher\.md: tools grants Bash\(xargs:\*\)/)
   })
 })
+
+function describeAs(description) {
+  return { aws: text => text.replace(/^description: .*$/m, () => 'description: ' + description) }
+}
+
+describe('check-repo-consistency.js skill description length', () => {
+  it('fails when a skill description is longer than 1024 characters', () => {
+    const result = fixture('description-1025', () => {}, text => text, describeAs('a'.repeat(1025)))
+
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes('skills/aws/SKILL.md: frontmatter description is 1025 characters, over the 1024 limit'), result.stderr)
+  })
+
+  it('passes a skill description of exactly 1024 characters', () => {
+    const result = fixture('description-1024', () => {}, text => text, describeAs('a'.repeat(1024)))
+
+    assert.equal(result.status, 0, result.stderr)
+  })
+
+  it('measures the description after removing its YAML quotes', () => {
+    const result = fixture('description-quoted', () => {}, text => text, describeAs('"' + 'a'.repeat(1024) + '"'))
+
+    assert.equal(result.status, 0, result.stderr)
+  })
+})
