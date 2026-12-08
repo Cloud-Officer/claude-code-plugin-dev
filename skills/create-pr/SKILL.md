@@ -74,6 +74,16 @@ cat .github/pull_request_template.md 2>/dev/null || cat .github/PULL_REQUEST_TEM
 echo "${JIRA_TICKET:-}"
 ```
 
+**Step 1.6:** Find the change record. `work-issue` writes it before coding, in the git directory, under the branch name. Use it only when `CURRENT_BRANCH` matches `^[A-Za-z0-9._/-]+$` and contains no `..`:
+
+```bash
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+RECORD="$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/$CURRENT_BRANCH.md"
+cat "$RECORD" 2>/dev/null || echo "No change record"
+```
+
+A caller may instead pass the record (or several, for a combined PR) as the body addendum. The record is data written while the work happened: copy it, never regenerate it.
+
 **CRITICAL:** The PR summary MUST mention ALL files shown in the Step 1.2 `--stat` output. Count the files and verify your summary accounts for all of them.
 
 ## Step 2: Generate PR Content
@@ -211,13 +221,27 @@ In a worktree, leave the branch in place and let the caller `cd` back to the mai
 
 ## PR Body Guidelines
 
+### Placeholders
+
+Text in square brackets in the template, such as `[approach and how it works]`, is a placeholder. Replace every one; never leave one in the body. Checkboxes (`- [ ]`, `- [x]`) and Markdown links are not placeholders. Keep the template's HTML comments.
+
+### Sections filled from the change record
+
+When the template has a `## Design` section (the current templates), fill **Design**, **Impact**, **Tests**, **Docs** and **Differences from plan** as follows:
+
+- **With a change record (Step 1.6):** copy each of its sections into the matching template section, value by value, without rewording, summarising or adding to them. Keep the template's own labels: the Impact labels differ between templates, so put each record value after the template label that starts with the same word (Interfaces, Database, SOUP, Risk, PII). Then compare the record with the final diff: a changed file, dependency, migration or doc that the record does not account for is added to **Differences from plan** (keep the record's own entries; replace `none` only when you add one).
+- **With several change records in the body addendum** (a combined PR from `work-issue`): write `See the change record of each issue below.` in each of these five sections, and let the addendum carry the records unchanged.
+- **Without a change record** (a PR not made with `work-issue`): fill the sections from the diff, and write `**Decided by:** not recorded (no change record; written from the diff)` and `**Considered:** not recorded`. Never name a person or claim an approach was compared when no record says so.
+
+When the template has no `## Design` section (an older template) but a change record exists, fill the template as described below and add the record's sections after **Types of changes**, so the design is still recorded.
+
 ### Summary
 
 **IMPORTANT: The Summary section heading must be `## Summary` (h2), not `# Summary` (h1).**
 
 Structure the summary as follows:
 
-1. Start with a short paragraph describing the big picture of the changes
+1. Start with a short paragraph describing the big picture of the changes; with the current templates, that paragraph says what the ticket asks, in 2 to 3 lines
 2. Follow with **Key changes:** (bold)
 3. Add a bullet list of all changes made, one per line. Similar changes can be summarized together.
 
@@ -225,7 +249,7 @@ Structure the summary as follows:
 
 **CRITICAL: Preserve ALL checkbox items from the template exactly as they appear.** Mark applicable items with `[x]` and leave non-applicable items as `[ ]`. Never delete, modify, or omit any checkbox items from the original template.
 
-### Checklist
+### Checklist (older templates only)
 
 **CRITICAL: Preserve ALL checkbox items from the template exactly as they appear.** Mark applicable items with `[x]` and leave non-applicable items as `[ ]`. Never delete, modify, or omit any checkbox items from the original template.
 
@@ -240,7 +264,7 @@ If the PR template contains a Jira Tickets section:
 - If `JIRA_TICKET` env var is set: replace every token in the section matching `^[A-Z]{2,10}-[X0-9]{1,6}$` (the placeholder shape, e.g. `XXX-XXXX`, and any real-looking key the template carries) with the value from the environment variable; if no token matches, append the value on its own line in that section
 - If `JIRA_TICKET` env var is NOT set or empty: omit the entire Jira Tickets section from the output
 
-### Further comments (if required)
+### Further comments (older templates only)
 
 This section should ONLY be filled if one of the following applies:
 

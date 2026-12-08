@@ -74,6 +74,19 @@ Check each ticket item against the code at the PR head, following the real code 
 - `not met` — it is missing, partial or wrong; note what happens instead.
 - `can't tell` — the code cannot settle it.
 
+## Step 4b — Does it match its design?
+
+When the PR body has a `## Design` section (the PR templates hold one, filled from the change record `work-issue` writes before coding), check the code at the PR head against it and against `## Impact`:
+
+- The code does what **Chosen** says, and not another approach.
+- Every Impact line that says `none` holds: no API, message format or public interface change; no migration or schema change; no dependency manifest or lockfile change; no risk control or safety behaviour touched; no PII, ePHI, privacy or security effect. A `none` the diff contradicts is a design remark.
+- The change follows the patterns the rest of the repository uses for the same problem.
+- No clearly simpler approach is missing from **Considered**.
+
+Also flag, as a design remark, a PR body with no `## Design` section, an empty section, a bracketed placeholder still in it, or a **Decided by** with no value.
+
+A design remark is reported but never blocks the merge and never changes the verdict, unless it is also a confirmed blocker under Step 5. You cannot overturn a deliberate choice between two valid designs, so do not try: report the remark and leave the choice to the people who made it.
+
 ## Step 5 — Blocking bugs
 
 A blocker is a bug in the code this PR adds or changes that causes wrong behaviour, data loss, a security hole or an outage in realistic use.
@@ -102,7 +115,7 @@ When `scope.compliance` is `iso13485` or `both`, check whether the ticket or the
 
 ## Step 7 — Report
 
-Print one table, then one fix plan per PR that is not `Yes`:
+Print one table, then one fix plan per PR that is not `Yes`, then the design remarks from Step 4b, one plain sentence each under `Design remarks for <PR>:`, for every PR that has any:
 
 ```markdown
 | PR | Ticket | Does the job? | Blocking bug? | Merge? |
@@ -125,6 +138,7 @@ Rules for the plan:
 - A `can't tell` item says what to check and how, as the fix.
 - Order: crashes and data loss first, then wrong behaviour, then ticket gaps, then conflict and CI.
 - Never list what is already done, never add a "the rest of the ticket is done" section, and never write "left out", "smaller points", "ask if you want them" or any other reference to findings that did not make the cut.
+- Design remarks are not plan items and are never offered for fixing in Step 8.
 - Never report housekeeping: temporary checkouts, leftover worktrees or branches, cache files, or anything else about the machine.
 
 Never show a standard's clause or control number, compliance labels, approval status, a CI table or a list of possible improvements. Post nothing to GitHub or Jira unless `--comment` was given, and then only what `code-review` posts itself.

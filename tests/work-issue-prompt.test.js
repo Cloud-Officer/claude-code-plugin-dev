@@ -69,3 +69,22 @@ test('sequential work-issue sweeps untracked and committed branch work for added
   assert.equal(doc.split(sweep).length - 1, 2)
   assert.doesNotMatch(doc, /git diff -U0 HEAD/)
 })
+
+test('work-issue, its workflow and create-pr agree on where the change record lives', () => {
+  const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8')
+  const dir = '$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/'
+  assert.ok(read('skills', 'work-issue', 'SKILL.md').includes('RECORD="' + dir + '$BRANCH.md"'))
+  assert.ok(read('skills', 'create-pr', 'SKILL.md').includes('RECORD="' + dir + '$CURRENT_BRANCH.md"'))
+  assert.ok(buildImplementPrompt({ ref: '42', tracker: 'github' }).includes(dir + 'issue-42.md'))
+})
+
+test('the change record headings match in the skill and the implement prompt, with bracketed placeholders', () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'skills', 'work-issue', 'SKILL.md'), 'utf8')
+  const prompt = buildImplementPrompt({ ref: '42', tracker: 'github' })
+  const labels = ['## Design', '- **Chosen:** [', '- **Decided by:** [', '- **AI calls:** [', '## Impact', '- **Interfaces / API / message format:** [', '- **Database / migration:** [', '- **SOUP (dependencies):** [', '- **Risk controls / safety:** [', '- **PII / ePHI / privacy / security:** [', '## Tests', '- **Planned:** [', '- **Done:** [', '## Docs', '- **Updated:** [', '## Differences from plan']
+  for (const label of labels) {
+    assert.ok(doc.includes(label), 'SKILL.md lacks ' + label)
+    assert.ok(prompt.includes(label), 'implement prompt lacks ' + label)
+  }
+  assert.doesNotMatch(doc, /three architect agents/)
+})

@@ -98,7 +98,7 @@ function decide(input, env = process.env, read = fs.readFileSync) {
 
   return {
     decision: 'block',
-    reason: 'Your turn ends with a question to the user in plain text (' + JSON.stringify(found) + '). In a long run it scrolls away and the user never sees that you are waiting. If you truly need an answer before going on, ask it now with the AskUserQuestion tool, every pending question in one call. If the choice can be undone, take your recommended option, record it under "Assumptions / decisions to review" for the final summary and PR body, and keep working. If the question was only an offer of optional follow-up work, end the turn with a statement instead.',
+    reason: 'Your turn ends with a question to the user in plain text (' + JSON.stringify(found) + '). In a long run it scrolls away and the user never sees that you are waiting. If you truly need an answer before going on, ask it now with the AskUserQuestion tool, every pending question in one call. If the choice needs no review at all, take your recommended option, note it as information (in a work-issue change record, under AI calls), and keep working; anything a person should review is asked, never left for the PR body. If the question was only an offer of optional follow-up work, end the turn with a statement instead.',
   }
 }
 

@@ -10,7 +10,10 @@ const body = fs.readFileSync(scriptPath, 'utf8').replace(/^export const meta[\s\
 
 const refsOf = (label) => label.replace(/^impl:/, '').split('+')
 
-const run = async (args, answer = (refs) => refs.map((ref) => ({ ref, success: true, summary: 'done', branch: 'ignored' }))) => {
+const NONE = { interfaces: 'none', database: 'none', soup: 'none', risk: 'none', privacy: 'none' }
+const obvious = { issue_type: 'Task', approaches: [{ name: 'guard', how: 'add a guard', pros: 'small', cons: 'none' }], recommended: 'guard', impact: NONE }
+
+const run = async (args, answer = (refs) => refs.map((ref) => ({ ref, success: true, summary: 'done', branch: 'ignored' })), designer = () => obvious, challenger = () => ({ dropped: [], impact: NONE, recommended: 'guard', open_points: [] })) => {
   let live = 0
   let peak = 0
   const calls = []
@@ -20,12 +23,14 @@ const run = async (args, answer = (refs) => refs.map((ref) => ({ ref, success: t
     peak = Math.max(peak, live)
     await new Promise((resolve) => setTimeout(resolve, 5))
     live -= 1
+    if (opts.label.startsWith('design:')) return designer(opts.label.slice(7))
+    if (opts.label.startsWith('challenge:')) return challenger(opts.label.slice(10))
     const results = answer(refsOf(opts.label))
     return opts.schema.properties.results ? { results } : results[0]
   }
   const workflow = new Function('args', 'log', 'phase', 'agent', `return (async () => {${body}})()`)
   const result = await workflow(args, () => {}, () => {}, agent)
-  return { result, peak, calls }
+  return { result, peak, calls, impl: calls.filter((c) => c.opts.label.startsWith('impl:')) }
 }
 
 const issues = (count) => Array.from({ length: count }, (_, i) => ({ ref: `DEV-${i + 1}`, tracker: 'jira' }))
@@ -51,14 +56,14 @@ describe('work-issue workflow caps parallel agents', () => {
 
 describe('work-issue workflow shares a warm worktree when issues outnumber the cap', () => {
   it('gives every issue its own agent when they fit under the cap', async () => {
-    const { calls, result } = await run({ defaultBranch: 'master', maxParallel: 4, issues: issues(4) })
+    const { impl: calls, result } = await run({ defaultBranch: 'master', maxParallel: 4, issues: issues(4) })
     assert.deepEqual(calls.map((c) => c.opts.label), ['impl:DEV-1', 'impl:DEV-2', 'impl:DEV-3', 'impl:DEV-4'])
     assert.ok(calls.every((c) => c.opts.isolation === 'worktree' && !c.opts.schema.properties.results))
     assert.ok(result.results.every((r) => r.success))
   })
 
   it('spreads the issues over one worktree per slot and keeps the caller order', async () => {
-    const { calls, result } = await run({ defaultBranch: 'master', maxParallel: 3, issues: issues(7) })
+    const { impl: calls, result } = await run({ defaultBranch: 'master', maxParallel: 3, issues: issues(7) })
     assert.deepEqual(calls.map((c) => c.opts.label), ['impl:DEV-1+DEV-4+DEV-7', 'impl:DEV-2+DEV-5', 'impl:DEV-3+DEV-6'])
     assert.ok(calls.every((c) => c.opts.isolation === 'worktree'))
     assert.deepEqual(result.results.map((r) => r.ref), issues(7).map((i) => i.ref))
@@ -66,7 +71,7 @@ describe('work-issue workflow shares a warm worktree when issues outnumber the c
   })
 
   it('tells a lane agent to keep build folders and give each issue a fresh branch', async () => {
-    const { calls } = await run({ defaultBranch: 'master', maxParallel: 1, issues: issues(2) })
+    const { impl: calls } = await run({ defaultBranch: 'master', maxParallel: 1, issues: issues(2) })
     const prompt = calls[0].prompt
     assert.match(prompt, /2 issues of the same repository, one after another, inside ONE isolated git/)
     assert.match(prompt, /git reset --hard && git clean -fd/)
@@ -76,7 +81,7 @@ describe('work-issue workflow shares a warm worktree when issues outnumber the c
 
   it('keeps solo issues in their own worktree', async () => {
     const list = [...issues(4), { ref: 'DEV-9', tracker: 'jira', solo: true }]
-    const { calls } = await run({ defaultBranch: 'master', maxParallel: 3, issues: list })
+    const { impl: calls } = await run({ defaultBranch: 'master', maxParallel: 3, issues: list })
     assert.deepEqual(calls.map((c) => c.opts.label).sort(), ['impl:DEV-1+DEV-3', 'impl:DEV-2+DEV-4', 'impl:DEV-9'])
   })
 
@@ -102,5 +107,72 @@ describe('work-issue workflow shares a warm worktree when issues outnumber the c
     assert.ok(calls.every((c) => !c.opts.label.includes('x;rm')))
     assert.equal(result.results[0].success, false)
     assert.deepEqual(result.results.slice(1).map((r) => r.ref), ['DEV-1', 'DEV-2', 'DEV-3'])
+  })
+})
+
+describe('work-issue workflow design challenge', () => {
+  const two = { ...obvious, issue_type: 'Feature', approaches: [obvious.approaches[0], { name: 'rewrite', how: 'rewrite the parser', pros: 'cleaner', cons: 'bigger diff' }] }
+
+  it('auto-picks an obvious design with no challenger and passes it to the implementer', async () => {
+    const { calls, impl, result } = await run({ defaultBranch: 'master', issues: issues(1) })
+    assert.deepEqual(calls.map((c) => c.opts.label), ['design:DEV-1', 'impl:DEV-1'])
+    assert.equal(calls[0].opts.agentType, 'Plan')
+    assert.match(impl[0].prompt, /co-dev\/change-records\/DEV-1\.md/)
+    assert.match(impl[0].prompt, /"decided_by": "AI \(obvious\)"/)
+    assert.doesNotMatch(impl[0].prompt, /assumptions/)
+    assert.ok(result.results[0].success)
+    assert.equal(result.results[0].design.decided_by, 'AI (obvious)')
+  })
+
+  it('runs the challenger for a Feature and auto-picks when it leaves one approach and nothing for the human', async () => {
+    const challenger = () => ({ dropped: [{ name: 'rewrite', why: 'out of scope' }], impact: NONE, recommended: 'guard', open_points: [{ point: 'Name the flag?', pile: 'ai_call', recommendation: 'strict' }] })
+    const { calls, impl, result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, () => two, challenger)
+    assert.deepEqual(calls.map((c) => c.opts.label), ['design:DEV-1', 'challenge:DEV-1', 'impl:DEV-1'])
+    assert.match(impl[0].prompt, /out of scope/)
+    assert.match(impl[0].prompt, /Name the flag\?: strict/)
+    assert.ok(result.results[0].success)
+  })
+
+  it('parks an issue with every approach left open, and implements the others', async () => {
+    const designer = (ref) => (ref === 'DEV-2' ? two : obvious)
+    const { impl, result } = await run({ defaultBranch: 'master', issues: issues(3) }, undefined, designer)
+    assert.deepEqual(impl.map((c) => c.opts.label), ['impl:DEV-1', 'impl:DEV-3'])
+    const parked = result.results[1]
+    assert.equal(parked.ref, 'DEV-2')
+    assert.equal(parked.success, false)
+    assert.equal(parked.needs_input.length, 1)
+    assert.match(parked.needs_input[0], /^\[DEV-2\] Which approach\? guard \(pros: small; cons: none\) \| rewrite \(pros: cleaner; cons: bigger diff\) \(recommended: guard\)$/)
+    assert.ok(parked.design_options.design)
+  })
+
+  it('asks the human to confirm a single approach with a sensitive impact', async () => {
+    const designer = () => ({ ...obvious, impact: { ...NONE, database: 'adds a column' } })
+    const challenger = () => ({ dropped: [], impact: { ...NONE, database: 'adds a column' }, recommended: 'guard', open_points: [{ point: 'Backfill old rows?', pile: 'human', recommendation: 'yes' }, { point: 'Settled', pile: 'answered' }] })
+    const { impl, result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, designer, challenger)
+    assert.equal(impl.length, 0)
+    assert.deepEqual(result.results[0].needs_input, [
+      '[DEV-1] Confirm "guard", which affects Database / migration: adds a column (recommended: confirm)',
+      '[DEV-1] Backfill old rows? (recommended: yes)',
+    ])
+  })
+
+  it('treats a missing impact line as sensitive', async () => {
+    const designer = () => ({ ...obvious, impact: { interfaces: 'none' } })
+    const challenger = () => ({ dropped: [], impact: { interfaces: 'none' }, recommended: 'guard', open_points: [] })
+    const { result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, designer, challenger)
+    assert.match(result.results[0].needs_input[0], /Database \/ migration: not stated/)
+  })
+
+  it('skips the design phase for an issue that already carries a decided design', async () => {
+    const decided = { chosen: { name: 'rewrite' }, decided_by: 'Alice Example', impact: NONE }
+    const { calls, impl } = await run({ defaultBranch: 'master', issues: [{ ref: 'DEV-1', tracker: 'jira', design: decided }] })
+    assert.deepEqual(calls.map((c) => c.opts.label), ['impl:DEV-1'])
+    assert.match(impl[0].prompt, /"decided_by": "Alice Example"/)
+  })
+
+  it('fails an issue whose designer returned nothing', async () => {
+    const { impl, result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, () => null)
+    assert.equal(impl.length, 0)
+    assert.equal(result.results[0].block_reason, 'design agent did not return a design')
   })
 })

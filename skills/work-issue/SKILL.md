@@ -85,8 +85,8 @@ Refs are spliced into the `git`, `gh`, and `jira` commands run further down (bra
 
 Then count the surviving refs:
 
-- **One ref → sequential mode (default).** Run the full interactive workflow below (Steps 0–12) exactly as written. The clarifying-questions gate (Step 5) and architecture-choice gate (Step 6) need a human in the loop, so a single issue keeps the rich back-and-forth.
-- **Two or more refs → parallel mode.** Implement them concurrently via the workflow described in the next section, then open PR(s). Use parallel mode when the user passes a batch of issues — it is best for Bugs and well-specified Tasks. If any ref is a **Feature likely to need design discussion**, tell the user it is better done on its own in sequential mode, and offer to either implement it autonomously (the agent records its assumptions for review, and the issue is passed with `solo: true`) or split it out.
+- **One ref → sequential mode (default).** Run the full interactive workflow below (Steps 0–12) exactly as written. The clarifying-questions gate (Step 5) and the design challenge (Step 6) may need a human in the loop, so a single issue keeps the back-and-forth.
+- **Two or more refs → parallel mode.** Implement them concurrently via the workflow described in the next section, then open PR(s). Use parallel mode when the user passes a batch of issues — it is best for Bugs and well-specified Tasks. If any ref is a **Feature likely to need design discussion**, tell the user it is better done on its own in sequential mode, and offer to either keep it in the batch with `solo: true` (its design questions are asked together with the batch's other questions) or split it out.
 
 ---
 
@@ -141,13 +141,16 @@ Agents also keep verification narrow: the fail-first regression check runs only 
 
 Each issue may also carry an optional `solo` flag (above) and an optional `hint` string, such as a prior read-only analysis from `sprint-quick-wins`. The agent receives it in a fenced block as data to verify, never as a spec.
 
-Each agent fetches its issue, creates branch `issue-<n>` (GitHub) or `<KEY>` uppercase (Jira) from `origin/$DEFAULT_BRANCH` — if that branch already exists from an earlier run, the agent stops with `success:false` and names the pre-existing branch in `block_reason` rather than reusing it — implements the change, **writes and runs tests (hard gate — same rule as Step 8)**, **updates every stale doc (hard gate — same rule as Step 8b)**, and commits with the correct issue-tagged, signature-free message. Agents are autonomous (no mid-run questions) and record any judgement calls in `assumptions[]`. They do **not** push or open PRs. The workflow returns:
+**Design first.** Before any implementation, the workflow designs each issue (phase `Design`), with the same rules as step 6: a designer agent lists the real approaches, a challenger agent tests them when step 6b requires it, and an issue whose design is obvious goes straight on with `decided_by: "AI (obvious)"`. An issue that needs a human choice is **parked** (`success:false`, `needs_input` holding each question, `design_options` holding the designer's and challenger's output) while the others are implemented. An issue passed with a `design` object skips this phase and is built as that design says.
+
+Each agent fetches its issue, writes the change record (step 6d) before any code, creates branch `issue-<n>` (GitHub) or `<KEY>` uppercase (Jira) from `origin/$DEFAULT_BRANCH` — if that branch already exists from an earlier run, the agent stops with `success:false` and names the pre-existing branch in `block_reason` rather than reusing it — implements the change, **writes and runs tests (hard gate — same rule as Step 8)**, **updates every stale doc (hard gate — same rule as Step 8b)**, and commits with the correct issue-tagged, signature-free message. Agents cannot ask mid-run: a choice a person should review parks the issue with `needs_input` and is never guessed, and the choices that need no review go under **AI calls** in its change record. They do **not** push or open PRs. The workflow returns:
 
 ```text
 {
   defaultBranch, repoRoot,
   results: [ { ref, tracker, branch, issue_type, title, success, summary,
-               files_changed, test_status, docs_status, assumptions, pr_title, closing_keyword, block_reason, proof_targets } ]
+               files_changed, test_status, docs_status, pr_title, closing_keyword, block_reason, proof_targets,
+               change_record, needs_input, design_options, design } ]
 }
 ```
 
@@ -157,7 +160,7 @@ The implementation rules (branch naming, issue-type → commit prefix, the test 
 
 Every `branch` in `results` is an agent return, not a locally derived value — the interpolation boundary from `## Arguments` applies: before it is used in **any** command here or in P4 (`git diff`, `git checkout`, `git merge`), it must match `^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$`; treat any result whose branch fails as `success:false` and report its ref — rejected, never sanitised.
 
-Present a compact per-issue summary from `results`: outcome, branch, `test_status`, `docs_status`, `files_changed`, and any `assumptions`. A successful result with an empty `docs_status`, or one whose `files_changed` has no doc file while the change alters behaviour a doc could describe, gets the step 8b sweep on its branch before P4 — do not open its PR on trust. For any `success:false`, show `block_reason` and **exclude it from PR creation**. A `success:false` result with a non-empty `needs_input` is **parked**, not failed. Once the summary is printed, ask every parked issue's questions together in `AskUserQuestion` (as few calls as possible, at most four questions per call, each labelled with its ref). Then rerun each answered issue in sequential mode, with the answers as decisions already made, so its step 5 does not ask again. Other `success:false` results get an offer to retry in sequential mode. Without auto-PR mode, let the user eyeball the diffs (`git diff origin/$DEFAULT_BRANCH...<branch>`) and confirm before opening anything. With auto-PR mode on, print the summary and go straight to P4 without waiting.
+Present a compact per-issue summary from `results`: outcome, branch, `test_status`, `docs_status`, and `files_changed`. A successful result with an empty `docs_status`, or one whose `files_changed` has no doc file while the change alters behaviour a doc could describe, gets the step 8b sweep on its branch before P4 — do not open its PR on trust. For any `success:false`, show `block_reason` and **exclude it from PR creation**. A `success:false` result with a non-empty `needs_input` is **parked**, not failed. Once the summary is printed, ask every parked issue's questions together in `AskUserQuestion` (as few calls as possible, at most four questions per call, each labelled with its ref; for an approach question, one option per approach with its pros and cons, the recommended one first). A question parked by the design phase (its result has `design_options`) is answered by launching the workflow again for those issues, each with a `design` object built from its `design_options` and the answers: `{ chosen, why, considered, decided_by, ai_calls, impact, tests_planned, docs_planned }`, where `considered` lists every other approach with why it lost and `decided_by` is the name of the person who answered (`git config user.name`). They are then implemented in parallel without being designed again. Every other parked issue (a question raised while coding) is resumed the same way: launch the workflow again with its result's `design` plus `decisions`, the list of questions and answers, each naming who answered. All answered issues continue in parallel and are never asked again. Other `success:false` results get an offer to retry in sequential mode. Without auto-PR mode, let the user eyeball the diffs (`git diff origin/$DEFAULT_BRANCH...<branch>`) and confirm before opening anything. With auto-PR mode on, print the summary and go straight to P4 without waiting.
 
 ### P3b — Remove the batch's worktrees
 
@@ -181,8 +184,8 @@ Choose the shape yourself; do **not** ask with `AskUserQuestion`:
 
 State the choice in one line (e.g. "Separate PRs for #123, #124; combined PR for #125 + #126 — they conflict in `app/models/user.rb`") and carry on. Then open the PRs — immediately in auto-PR mode, otherwise after the single confirmation from P3.
 
-- **Separate PRs (one per issue)** — `create-pr` takes no branch argument; it pushes and opens the PR for whatever branch is checked out. So for each successful result, `git checkout <branch>` in the main checkout **first**, then verify `git rev-parse --abbrev-ref HEAD` equals `<branch>` before invoking `create-pr` — if it does not (the checkout failed: branch never created, dirty tree), skip that issue and report it, or `create-pr` would push and open a PR from whatever branch is checked out, typically the default branch. Then invoke `create-pr` with its `pr_title`, adding its `closing_keyword`, a **Documentation** line from its `docs_status` and an **Assumptions / decisions to review** section from its `assumptions` to the PR **body** (GitHub). `create-pr` returns the tree to the default branch, so the next result starts clean.
-- **Combined PR (per conflicting group, or all when asked)** — create one integration branch from `origin/$DEFAULT_BRANCH`, merge each of the group's issue branches into it (`git merge --no-ff <branch>` per issue; resolve any conflicts, re-run tests), then open one PR via `create-pr`. Put **every** issue's closing keyword on its own line in the body (`Closes #123`, `Fixes #124`, …) so all of them auto-close on merge, plus one **Documentation** line and one **Assumptions / decisions to review** list per issue, from its `docs_status` and `assumptions`.
+- **Separate PRs (one per issue)** — `create-pr` takes no branch argument; it pushes and opens the PR for whatever branch is checked out. So for each successful result, `git checkout <branch>` in the main checkout **first**, then verify `git rev-parse --abbrev-ref HEAD` equals `<branch>` before invoking `create-pr` — if it does not (the checkout failed: branch never created, dirty tree), skip that issue and report it, or `create-pr` would push and open a PR from whatever branch is checked out, typically the default branch. Then invoke `create-pr` with its `pr_title`, adding its `closing_keyword` to the PR **body** (GitHub). `create-pr` finds the change record by branch name and copies it into the template; when a result has no `change_record`, add a **Documentation** line from its `docs_status` instead. `create-pr` returns the tree to the default branch, so the next result starts clean.
+- **Combined PR (per conflicting group, or all when asked)** — create one integration branch from `origin/$DEFAULT_BRANCH`, merge each of the group's issue branches into it (`git merge --no-ff <branch>` per issue; resolve any conflicts, re-run tests), then open one PR via `create-pr`. Put **every** issue's closing keyword on its own line in the body (`Closes #123`, `Fixes #124`, …) so all of them auto-close on merge, and pass `create-pr` every issue's change record as the body addendum, one after another under a `### <ref>` line, since the integration branch has no record of its own.
 
 In both cases the `create-pr` skill handles pushing, opening the PR, and watching CI (via the Actions runs REST API) — do not `git push` / `gh pr create` yourself. After PRs are open, run Steps 10–11 (update issue, post the tester QA checklist) per issue, and for Jira transition each to **Code Review**. The issue branches persist in the shared object store — leave them until the PRs merge.
 
@@ -237,10 +240,10 @@ For Jira issues, always use `<issue>: <description>` (the Jira key is the prefix
 A run can scroll for hours. A question written as plain text in the log scrolls away, the turn ends, and the run sits waiting while the user thinks it is still working. So:
 
 - **Ask only through `AskUserQuestion`, never in plain text.** Put every pending question in one call, each one answerable on its own and with your recommended option first. The `ask-guard` Stop hook blocks a long turn that ends on a plain-text question, and the `notify-waiting` hook raises a desktop notification when the dialog opens.
-- **Ask up front.** Step 5 (and the step 6 design choice for a Feature) is where questions belong. Collect there every question the work will raise, including ones you can already see coming at the implementation stage, so the long part of the run never stops.
-- **Decide and log everything that can be undone.** Naming, which of two sound approaches, edge-case behaviour, test layout, a doc's wording: take your recommended option, keep going, and add one line to an **Assumptions / decisions to review** list. That list goes into the final summary and the PR body, where the user reviews it.
-- **Stop only for three things:** the scope itself is ambiguous (two readings would ship different features), the only way forward cannot be undone (dropping data, a destructive migration, a public API break, a force push), or there is a data or security risk. Then ask with `AskUserQuestion` straight away. Never end the turn on the question.
-- **In a batch, never stop the batch.** An agent with such a question returns `needs_input` and its issue is parked while the others finish (P3).
+- **Ask up front.** Step 5 (the what) and step 6c (the how) are where questions belong. Collect there every question the work will raise, including ones you can already see coming at the implementation stage, so the long part of the run never stops.
+- **Ask what needs review; decide only what needs none.** Anything a person should review is asked during the run, never left in the PR description for later: which of two sound approaches, behaviour users will see, scope, anything hard to undo (dropping data, a destructive migration, a public API break, a force push), a data or security risk. Ask it at the gate where it arises (step 5, step 6c) or, when it comes up while coding, straight away. Never end the turn on the question.
+- **Silent choices are information only.** Only choices that need no review at all (naming, test layout, a doc's wording, a local refactor) are made without asking. List them under **AI calls** in the change record (step 6d), as information, not as a list for someone to review.
+- **In a batch, never stop the batch.** An agent with a question returns `needs_input` and its issue is parked while the others finish. P3 asks every parked question together once, then those agents continue.
 
 ## Time budget
 
@@ -263,11 +266,11 @@ Gradle, Xcode and Swift projects get 1.5 times as long. The hook also reports a 
 
 This is the full interactive flow for **one** issue. For two or more issues, use Parallel mode above instead; it reuses these same rules (issue-type detection, the test hard-gate, commit/PR conventions) but runs them per-issue in isolated worktrees.
 
-Steps 4–6 are gated by Issue Type (detected above) — the gating note on each step shows when to run it. **Step 8 (write and run unit tests) is a hard gate for any change that alters behavior**, regardless of issue type; the PR cannot be opened until it is satisfied or an explicit no-test exception applies. **Step 8b (update the docs) is a hard gate too**: the PR cannot be opened until every doc describing the changed behaviour is updated, or you have reported which docs you checked and why none needed a change.
+Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on each step shows when to run it. Step 6 runs for every type. **Step 8 (write and run unit tests) is a hard gate for any change that alters behavior**, regardless of issue type; the PR cannot be opened until it is satisfied or an explicit no-test exception applies. **Step 8b (update the docs) is a hard gate too**: the PR cannot be opened until every doc describing the changed behaviour is updated, or you have reported which docs you checked and why none needed a change.
 
 0. **Initialize todo list** (all types)
 
-   Use `TodoWrite` to create a todo list of the workflow steps for this issue — always including "Write and run tests" (step 8) and "Update docs: README, architecture, db, user guide, changelog…" (step 8b) as their own items. Mark each item completed as you finish it. This survives context compaction and gives the user a stable progress view across long sessions.
+   Use `TodoWrite` to create a todo list of the workflow steps for this issue — always including "Design challenge and change record" (step 6), "Write and run tests" (step 8) and "Update docs: README, architecture, SOUP, db, user guide, changelog…" (step 8b) as their own items. Mark each item completed as you finish it. This survives context compaction and gives the user a stable progress view across long sessions.
 
 1. **Get issue details** (all types) — Present to user before proceeding
    - GitHub: `mcp__github__issue_read` (method `get`, then `get_comments`; preferred) or `gh issue view <issue> --comments`
@@ -366,7 +369,7 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
    **Then check how the other apps do it** (all types, Bug included — only when the change calls a backend API or reads or writes data another repository also uses). A web, iOS, Android or tvOS client often has siblings that already call the same backend for the same feature. Find them from the session's **Workspace context** (the other repositories in the organization and the organization context file), then search each one for the endpoints, request fields and response handling the change touches. Read a sibling from its local clone when the workspace context lists one; otherwise read it on GitHub (`mcp__github__search_code` and `mcp__github__get_file_contents`, or `gh search code` and `gh api repos/<owner>/<repo>/contents/<path>`), with `<owner>` and `<repo>` checked against the interpolation boundary in `## Arguments`.
 
-   Match what the siblings already do: the same endpoints and parameters, the same validation, the same error and empty-state handling, and the same reading of each response field. The UI may differ. When the siblings disagree with each other or with the issue, or the backend no longer behaves the way they assume, say so in the design (step 6, or the fix for a Bug) and in the PR body rather than copying a bug. Skip this step when no sibling handles the feature, and say that you checked.
+   Match what the siblings already do: the same endpoints and parameters, the same validation, the same error and empty-state handling, and the same reading of each response field. The UI may differ. When the siblings disagree with each other or with the issue, or the backend no longer behaves the way they assume, say so in the design (step 6) and in the PR body rather than copying a bug. Skip this step when no sibling handles the feature, and say that you checked.
 
 5. **Clarifying questions gate** (Feature: required · Task: if scope unclear · Bug: skip)
 
@@ -376,39 +379,86 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
    - Scope boundaries (what is in/out of scope)
    - Backward compatibility requirements
    - Performance, security, or accessibility constraints
-   - Design preferences when multiple approaches exist
+
+   These are questions about **what** to build. Questions about **how** to build it belong to step 6.
 
    This is the run's one blocking point (see `## Asking the user`), so also list the questions you expect at implementation time. Questions about choices that can be undone do not go here: decide them and log them.
 
    **Ask them with `AskUserQuestion`, never as plain text**: as few calls as possible (at most four questions per call), your recommended option first in each. Wait for the answers before proceeding.
 
-   If the user answers "you decide" or "whatever you think is best", take your recommendation, add it to **Assumptions / decisions to review**, and continue.
+   If the user answers "you decide" or "whatever you think is best", take your recommendation, record it as decided by the AI at the user's request (`AI (at the request of <name>)`, the name from `git config user.name`), and continue.
 
    Skip for Bug fixes — the failure mode answers most of the questions.
 
-6. **Architecture design** (Feature: required · Task: skip · Bug: skip)
+6. **Design challenge** (all types — light for a Bug)
 
-   Launch three architect agents in parallel via the `Agent` tool — one per bias below, so "present all three" always has three to present. Each agent designs an implementation approach with a different bias:
+   The ticket says what to build. This step decides how, challenges that choice, and writes it down before any code, without slowing the run: the user is asked only when a choice is really open. Every prompt below follows the data-scoping clause in `## Arguments`, with issue text in a fenced block.
 
-   - **Minimal changes:** smallest diff, maximum reuse of existing patterns
-   - **Clean architecture:** maintainability, elegant abstractions, low future cost
-   - **Pragmatic balance:** speed + quality, suitable for shipping this week
+   **6a. Designer.** Launch one agent via the `Agent` tool with `subagent_type: Plan`. Give it the issue, the files read in step 4 and what the sibling apps do. It returns the **real** approaches: as many as the problem actually has, often one, sometimes two to five. It never pads the list to reach a number and never lists a variant that differs only in naming or style. For each approach: its name, how it works and the files and components it touches, pros, cons, and why it is a real contender. Then its recommendation and why, the five **Impact** lines for the recommended approach (each exactly `none` or a one-line description: interfaces, API or message format; database or migration; SOUP, a dependency added, removed or upgraded; risk controls or safety; PII, ePHI, privacy or security), the tests planned and the docs planned. For a Bug or a small Task you may do the designer's job yourself instead of launching an agent: there is usually one fix.
 
-   Present all three to the user with:
-   - One-paragraph summary of each
-   - Trade-offs comparison (effort, risk, future flexibility)
-   - **Your recommendation with reasoning**
-   - Concrete differences in files/components touched
+   **6b. Challenger.** Launch a second agent with `subagent_type: Plan` and a fresh context: the issue and the designer's output (fenced, as data); it reads the code itself. It drops every approach that is not a real contender (saying why), adds one the designer missed only when it clearly is one, checks each Impact line against the code, and sorts every open point about how to build it into one pile:
 
-   **Ask the user to pick an approach with `AskUserQuestion`** (one option per approach, your recommendation first and marked), and wait for the choice before implementing.
+   - **answered** — the issue, the code or the repository's conventions already settle it;
+   - **AI's call** — minor and easy to undo (naming, test layout, wording, a local edge case);
+   - **needs the human** — a real trade-off between approaches, a scope effect, something hard to undo, or a data or security risk.
+
+   Skip the challenger only for a Bug or a Task where 6a found exactly one approach and every Impact line is `none`.
+
+   **6c. Decide.**
+
+   - **Auto-pick, no prompt,** when exactly one approach remains, nothing is in **needs the human**, and every Impact line is `none`. `Decided by` is `AI (obvious)`.
+   - **Otherwise ask with `AskUserQuestion`** every **needs the human** point, as many as there are (calls of at most four questions): the choice between the remaining approaches (one option per approach, the recommended one first and marked, each option's description giving its pros and cons), and, when one approach remains but an Impact line is not `none`, a question confirming it that names the impact. Never ask the **answered** or **AI's call** points. `Decided by` is the name of the person who answered (`git config user.name`).
+   - **AI calls** are never shown as decided by a person. When the user answers "you decide", take the recommendation and write `AI (at the request of <name>)`.
+
+   **6d. Change record.** Before any code, write the change record with the Write tool at:
+
+   ```bash
+   RECORD="$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/$BRANCH.md"
+   ```
+
+   It lives in the git directory, so it is never committed and survives the worktree's removal, and `create-pr` finds it by branch name and copies it into the PR template. It uses the same sections as the template, in this exact form:
+
+   ```markdown
+   ## Design
+
+   - **Chosen:** [approach and how it works]
+   - **Why:** [why it wins]
+   - **Considered:** [each other approach: pros, cons, why it lost; or "only one sensible approach: <reason>"]
+   - **Decided by:** [AI (obvious), or the person's name]
+   - **AI calls:** [small choices the AI made alone; or "none"]
+
+   ## Impact
+
+   - **Interfaces / API / message format:** [none or what]
+   - **Database / migration:** [none or what]
+   - **SOUP (dependencies):** [none or what]
+   - **Risk controls / safety:** [none or which]
+   - **PII / ePHI / privacy / security:** [none or what]
+
+   ## Tests
+
+   - **Planned:** [list]
+   - **Done:** [filled in step 8]
+
+   ## Docs
+
+   - **Planned:** [list, or none]
+   - **Updated:** [filled in step 8b]
+
+   ## Differences from plan
+
+   none
+   ```
+
+   Every [bracketed] text is a placeholder: replace each one, never leave one in the file.
 
 7. **Implement the changes** (all types)
-   - For Feature type, follow the architecture chosen in step 6
-   - For Bug/Task, implement the fix directly
+   - Build the design in the change record (step 6d), for every type
+   - **When the code must depart from the recorded design:** a minor, easy-to-undo change goes under **Differences from plan** and **AI calls**, and you carry on. A change of approach, or one that turns an Impact line from `none` into something, goes back to step 6c: update the record, and ask when it needs a human decision
    - If Figma design context was extracted in step 2, use it to match the design (spacing, colors, typography, component structure)
    - **Use the `code-standards` skill for authoring standards.** It owns comment discipline (default none, hard cap one line), what earns a comment, and why rationale goes in the PR body instead — this step does not restate them
    - Sweep your own diff before moving on, per that skill, new untracked files and earlier commits included: `git add -N . && git diff -U0 "origin/$DEFAULT_BRANCH" -- . | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` — every added comment line must pass its one-line test or be deleted
-   - Implement incrementally without pausing for approval between changes. Decide and log the choices that can be undone, and stop only for the three reasons in `## Asking the user`
+   - Implement incrementally without pausing for approval between changes. Make silently only the choices that need no review and list them under **AI calls** in the change record; ask anything a person should review straight away (see `## Asking the user`)
 
 8. **Write and run unit tests** (hard gate — required for any change that alters behavior: Bug, Feature, and Task alike)
 
@@ -428,6 +478,8 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
    If the project has no test harness at all, surface that to the user and propose adding a minimal one (or get explicit acknowledgement to proceed without) rather than silently shipping untested code.
 
+   Fill the change record's Tests **Done** line against **Planned**. A planned test you did not write is written, or the reason goes under **Differences from plan**. A stated no-test exception is written as `not automated because: <category and reason>`.
+
    **Step 8b — Update the documentation** (all types — hard gate, same weight as step 8)
 
    Code that ships without its docs is the most common miss in this workflow: the README still shows the old flag, `docs/architecture.md` never learns about the new service, `docs/db.md` lists a column that was dropped. Before the PR, **assume some doc is now stale and go find it** — "I didn't touch any docs" is the trigger for this step, not a reason to skip it. This step belongs in the TodoWrite list (step 0).
@@ -442,8 +494,10 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
       - `CHANGELOG.md` — when the repo keeps one, add the entry in its existing format
       - `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md` — build, test, lint commands, conventions, project layout
       - API docs, ADRs, runbooks, in-repo help pages
+      - The SOUP file (`docs/soup.md` or `.soup.json`) — when a dependency manifest or lockfile changed, run `soup` when it is installed (`brew install cloud-officer/ci/soup`), so the third-party list, licences and risk stay current
    4. **Fix every stale passage in this branch**, in the doc's existing style. A small edit is done by hand. For a large drift (a new component, a schema change, a new user-facing feature) run the matching skill — `review-architecture`, `analyze-db`, `review-user-guide`, `review-readme` — scoped to the change. Never create a new doc file the repo does not already have unless the issue asks for one.
-   5. **Report it, both ways.** Tell the user which doc files you updated and why, or — when nothing needed changing — the names you searched for and the docs you checked (e.g. "Docs checked: README.md, docs/architecture.md, docs/db.md — no reference to the changed `parse_rows` behaviour"). A silent skip is not allowed. The same line goes into the PR body (step 9).
+   5. **Compare with the plan.** Every doc in the change record's Docs **Planned** line is updated in this branch, or the reason it needed no change goes under **Differences from plan**. A planned doc that is neither blocks the PR.
+   6. **Report it, both ways.** Fill the change record's Docs **Updated** line with the doc files you updated, or `none needed because: <the names you searched for and the docs you checked>` (e.g. "none needed because: README.md, docs/architecture.md, docs/db.md hold no reference to the changed `parse_rows` behaviour"). Tell the user the same. A silent skip is not allowed.
 
    **Step 8c — Visual proof on a test backend** (frontend changes only — never a gate)
 
@@ -488,9 +542,9 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
     **Precondition — tests gate (step 8):** Do not create the PR unless step 8 is satisfied: tests covering the change exist and pass, *or* a stated no-test exception applies. If neither holds, go back and write the tests first.
 
-    **Precondition — docs gate (step 8b):** Do not create the PR until step 8b is done: every doc that describes the changed behaviour is updated in this branch, and the PR body carries a **Documentation** line listing the docs updated, or the docs checked when none needed a change. If you have not run the sweep, run it now — this is the step most often skipped.
+    **Precondition — docs gate (step 8b):** Do not create the PR until step 8b is done: every doc that describes the changed behaviour is updated in this branch, and the change record's Docs **Updated** line lists the docs updated, or the docs checked when none needed a change. If you have not run the sweep, run it now — this is the step most often skipped.
 
-    **PR body — Assumptions / decisions to review:** when you decided and logged anything (see `## Asking the user`), list each decision in a section with that heading, one line each, so the reviewer can overturn it. Omit the section when there is nothing to list.
+    **PR body — change record:** `create-pr` finds the change record (step 6d) by branch name and copies it into the PR template. Before invoking it, check the record is complete: Tests **Done** and Docs **Updated** filled, **AI calls** holding every choice you made alone, and **Differences from plan** saying `none` or what changed after step 6 and why. No bracketed placeholder may remain. The record replaces the separate Documentation line.
 
     **PR body — Visual proof:** one line from step 8c. When screens were captured, add the line after step 11 has posted them, built with `proof.js line --backend <label> --device <device> --plans <plans> --sha <captured SHA> --head <branch HEAD SHA> --link <QA comment URL>`. It marks the proof **out of date** when commits were added after the capture. Otherwise use the skipped or none line from step 8c.
 
@@ -655,7 +709,8 @@ Steps 4–6 are gated by Issue Type (detected above) — the gating note on each
 
 ## Rules
 
-- Ask the user only through `AskUserQuestion`, never in plain text, and only at step 5/6 or for the three stop reasons in `## Asking the user`. Decide and log everything that can be undone, and list it under **Assumptions / decisions to review** in the final summary and the PR body
+- Ask the user only through `AskUserQuestion`, never in plain text, and only at step 5, step 6c or straight away when a choice that needs review comes up while coding. Anything a person should review is asked during the run with `AskUserQuestion` (sequential: at the gate where it arises; parallel: collected and asked together once, then the agents continue), never parked in the PR description. Only choices that need no review are made silently, listed under **AI calls** as information. A "you decide" answer is recorded as decided by the AI at that user's request, naming them
+- Every issue gets a design challenge (step 6) and a change record written before any code (step 6d). Ask the user about the how only when more than one approach is sensible, an Impact line is not `none`, or the challenger left a point for the human; otherwise pick the one sensible approach without asking
 
 - Run `gh`/`jira`/`git push` from the target repo's directory so direnv loads the right `GITHUB_TOKEN`/Jira token (see "Run from the target repo's directory" above) — step 3 `cd`s into `$REPO_ROOT`/the worktree; stay there
 - No change ships without tests: step 8 is a hard gate — any behavior-altering change (Bug, Feature, or Task) must be covered by unit tests that pass before the PR is created. Bug fixes need a regression test that fails before the fix and passes after. The only exception is changes with no unit-testable logic (pure copy/i18n, assets, formatting, config/docs, generated files), and that exception must be stated explicitly to the user — never skipped silently or excused with "hard to test"
