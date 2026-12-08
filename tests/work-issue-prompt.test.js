@@ -56,7 +56,16 @@ for (const issue of [{ tracker: 'github', ref: '42' }, { tracker: 'jira', ref: '
     assert.ok(prompt.includes('`docs_status`'))
   })
 
-  test('implement prompt keeps the added-comment sweep (' + issue.tracker + ')', () => {
-    assert.ok(buildImplementPrompt(issue).includes("git diff -U0 HEAD | grep -E '^\\+[[:space:]]*(#|//|/\\*|\\*)'"))
+  test('implement prompt sweeps untracked and committed branch work for added comments (' + issue.tracker + ')', () => {
+    const prompt = buildImplementPrompt(issue)
+    assert.ok(prompt.includes("git add -N . && git diff -U0 origin/master -- . | grep -E '^\\+[[:space:]]*(#|//|/\\*|\\*)'"))
+    assert.doesNotMatch(prompt, /git diff -U0 HEAD/)
   })
 }
+
+test('sequential work-issue sweeps untracked and committed branch work for added comments', () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'skills', 'work-issue', 'SKILL.md'), 'utf8')
+  const sweep = "git add -N . && git diff -U0 \"origin/$DEFAULT_BRANCH\" -- . | grep -E '^\\+[[:space:]]*(#|//|/\\*|\\*)'"
+  assert.equal(doc.split(sweep).length - 1, 2)
+  assert.doesNotMatch(doc, /git diff -U0 HEAD/)
+})
