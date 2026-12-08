@@ -150,6 +150,24 @@ describe('verifier guard bash', () => {
     ]) denied(command)
   })
 
+  it('denies abbreviated long options that write files or run programs', () => {
+    for (const command of [
+      'sort --out=x in',
+      'sort --outp x in',
+      'sort --compress-prog=sh in',
+      'sort --comp=sh in',
+      'git log --out=x',
+      'git diff --ext',
+      'git grep --open-files=vim foo',
+      'rg --pr ./x foo',
+    ]) denied(command)
+  })
+
+  it('still allows distinct long options that share a prefix', () => {
+    allowed('rg --pre-glob "*.gz" foo')
+    allowed('git log --oneline -5')
+  })
+
   it('keeps single-quoted operators literal', () => {
     allowed("grep -n 'a; gh issue close 4 > x $(y)' src/a.js")
   })

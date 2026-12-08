@@ -21,8 +21,13 @@ const JIRA_READ = { issue: new Set(['view', 'list']), sprint: new Set(['list']),
 
 const PLAIN = new Set(['cat', 'head', 'tail', 'wc', 'ls', 'grep', 'egrep', 'fgrep', 'jq', 'cut', 'tr', 'diff', 'basename', 'dirname', 'pwd', 'echo', 'printf', 'which', 'file', 'stat', 'nl', 'comm', 'cd', 'true'])
 
+function abbreviates(arg, flag) {
+  const name = arg.split('=')[0]
+  return flag.startsWith('--') && name.startsWith('--') && name.length > 2 && flag.startsWith(name)
+}
+
 function hasFlag(args, flags) {
-  return args.some(a => flags.some(f => a === f || a.startsWith(f + '=') || (f.length === 2 && /^-[^-]/.test(a) && a.slice(1).includes(f[1]))))
+  return args.some(a => flags.some(f => a === f || a.startsWith(f + '=') || abbreviates(a, f) || (f.length === 2 && /^-[^-]/.test(a) && a.slice(1).includes(f[1]))))
 }
 
 const CHECKS = {
