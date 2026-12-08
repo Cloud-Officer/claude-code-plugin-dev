@@ -11,6 +11,10 @@ const SKILLS = path.join(ROOT, 'skills')
 const AGENTS = path.join(ROOT, 'agents')
 const WRITE_TOOL = /^(Write|Edit|NotebookEdit|Agent|Workflow)$|^mcp__.*__(add|create|delete|edit|fork|merge|push|request|sub_issue_write|transition|update|issue_write|pull_request_review_write|assign)/
 const SEARCH_ONLY_KEYWORDS = new Set(['meta-tags', 'ux-writing', 'tone-of-voice', 'modernization', 'language-migration', 'framework-migration'])
+const EXEC_WRAPPERS = new Set(['env', 'gtimeout', 'timeout', 'xargs'])
+const SCRIPTED = new Set(['awk', 'find'])
+const EXACT_ONLY = new Set(['rm', 'sed'])
+const UNSCOPING_TOKEN = /^-|^\d+[smhd]?$|^[A-Za-z_]\w*=/
 
 const errors = []
 
@@ -84,6 +88,54 @@ function filesUnder(dir) {
   return out
 }
 
+function splitTools(list) {
+  const tools = []
+  let depth = 0
+  let current = ''
+
+  for (const ch of list) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (ch === ',' && depth === 0) {
+      tools.push(current.trim())
+      current = ''
+      continue
+    }
+    current += ch
+  }
+
+  if (current.trim()) tools.push(current.trim())
+
+  return tools
+}
+
+function wildcardGrantProblem(tool) {
+  const match = /^Bash\((.*)\)$/s.exec(tool)
+
+  if (!match || !match[1].includes('*')) return null
+
+  const command = match[1]
+  const utility = /^[^\s:]*/.exec(command)[0]
+
+  if (EXACT_ONLY.has(utility)) return 'grant ' + utility + ' only as one exact command, with no wildcard'
+  if (!EXEC_WRAPPERS.has(utility) && !SCRIPTED.has(utility)) return null
+
+  const scope = command.slice(utility.length, command.indexOf('*')).replace(/:$/, '').trim().split(/\s+/).filter(Boolean)
+
+  if (scope.some(token => !UNSCOPING_TOKEN.test(token))) return null
+  if (EXEC_WRAPPERS.has(utility)) return utility + ' would run any command; name the command it wraps before the wildcard'
+
+  return utility + ' would run anything its arguments say; scope it to the documented invocation'
+}
+
+function checkGrants(file, field, list) {
+  for (const tool of splitTools(list)) {
+    const problem = wildcardGrantProblem(tool)
+
+    if (problem) fail(rel(file) + ': ' + field + ' grants ' + tool + ' — ' + problem)
+  }
+}
+
 function normalize(text) {
   return ' ' + String(text).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '
 }
@@ -125,6 +177,7 @@ for (const skill of skills) {
   if (meta.name !== skill) fail(rel(file) + ': frontmatter name ' + JSON.stringify(meta.name) + ' does not match directory ' + JSON.stringify(skill))
   if (!meta.description) fail(rel(file) + ': frontmatter description is missing or empty')
   if (!meta['allowed-tools']) fail(rel(file) + ': frontmatter allowed-tools is missing or empty')
+  else checkGrants(file, 'allowed-tools', meta['allowed-tools'])
 }
 
 const agents = fs.existsSync(AGENTS) ? fs.readdirSync(AGENTS).filter(f => f.endsWith('.md')).sort() : []
@@ -140,6 +193,8 @@ for (const agent of agents) {
     fail(rel(file) + ': frontmatter tools is missing, so the agent would inherit every tool')
     continue
   }
+
+  checkGrants(file, 'tools', meta.tools)
 
   for (const tool of meta.tools.split(',').map(t => t.trim())) {
     if (WRITE_TOOL.test(tool)) fail(rel(file) + ': read-only agent is granted write tool ' + tool)
@@ -186,5 +241,6 @@ if (errors.length) process.exit(1)
 console.log('ok   3 manifests parse, agree and pin no plugin version')
 console.log('ok   ' + skills.length + ' skills declare name, description and allowed-tools')
 console.log('ok   ' + agents.length + ' agents declare name, description and a read-only tools list')
+console.log('ok   no skill or agent grants xargs, env, timeout, find or awk unscoped, or rm or sed by wildcard')
 console.log('ok   every ${CLAUDE_PLUGIN_ROOT} path resolves')
 console.log('ok   ' + (plugin.keywords || []).length + ' keywords are unique and map to live skills or documentation')

@@ -1,7 +1,7 @@
 ---
 name: twilio
 description: Manage a Twilio account with full read/write access through its REST API. Use when the user wants to send, schedule, cancel, redact or look up an SMS, MMS or WhatsApp message; find out why a message or call failed or was not delivered; place, redirect, end or look up a phone call; list, download or delete call recordings and transcriptions; search for, buy, configure or release phone numbers; manage Messaging Services and their sender pools; create Verify services or send and check a verification code (OTP); look up a phone number's carrier, line type or caller name with Lookup; manage Conversations, their participants and messages; read the account balance, usage records, pricing or debugger alerts and manage usage triggers; or manage subaccounts and API keys in Twilio. For Twilio SendGrid email, use the sendgrid skill instead.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env:*), Bash(grep:*), Bash(echo:*), Bash(awk:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(awk 'NR>1{printf "\n"}{printf "%s",$0}':*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Read
 ---
 
 # Twilio

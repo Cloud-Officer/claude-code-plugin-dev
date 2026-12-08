@@ -1,7 +1,7 @@
 ---
 name: ongage
 description: Manage the Ongage email marketing platform with full read/write access through its REST API. Use when the user wants to look up, add, update, unsubscribe, resubscribe or delete contacts; manage Ongage lists, list fields, segments, suppression lists, imports or exports; create, schedule, pause, cancel or duplicate campaigns (mailings); manage email and SMS messages, templates, tags or images; send a transactional email or SMS; manage events and triggers; pull campaign, contact-activity, aggregate or automation-workflow analytics; validate an email address; or check ESP connections in Ongage.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env:*), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(sed:*), Bash(tr:*), Bash(unzip:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(tr:*), Bash(unzip:*), Read
 ---
 
 # Ongage

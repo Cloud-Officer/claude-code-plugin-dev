@@ -1,7 +1,7 @@
 ---
 name: testrail
 description: Manage TestRail test management with full read/write access through its API v2. Use when the user wants to look up, create, update, copy, move or delete TestRail projects, suites, sections, test cases, shared steps, BDD scenarios or labels; create, update, close or delete test runs and test plans (with configurations); read tests and add or edit test results, including pushing automated CI results (JUnit, pytest, RSpec, XCTest) into a run; manage milestones, case fields, result fields, templates, statuses, priorities, case types, configurations, datasets and variables; upload or download attachments; run TestRail reports; check a run's progress or failures; or manage TestRail users, groups and roles.
-allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env:*), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(sed:*), Bash(tr:*), Read
+allowed-tools: Bash(curl:*), Bash(jq:*), Bash(env), Bash(grep:*), Bash(echo:*), Bash(sleep:*), Bash(date:*), Bash(cat:*), Bash(head:*), Bash(tail:*), Bash(wc:*), Bash(sed 's|^/api/v2/||'), Bash(tr:*), Read
 ---
 
 # TestRail
