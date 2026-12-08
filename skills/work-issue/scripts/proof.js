@@ -627,10 +627,19 @@ function chromePath(env, { exists = file => fs.existsSync(file), which = bin => 
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+function chromeArgs(profile, { platform = process.platform, env = process.env } = {}) {
+  const args = ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-gpu']
+  if (platform === 'linux' && env.CI) args.push('--no-sandbox')
+  return [...args, 'about:blank']
+}
+
 async function launchChrome(binary) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-chrome-'))
-  const child = require('node:child_process').spawn(binary, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' })
-  const exited = new Promise(resolve => child.once('exit', resolve))
+  const child = require('node:child_process').spawn(binary, chromeArgs(profile), { stdio: ['ignore', 'ignore', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+  let gone = false
+  const exited = new Promise(resolve => child.once('exit', () => { gone = true; resolve() }))
   const close = async () => {
     child.kill()
     await Promise.race([exited, sleep(5000)])
@@ -638,12 +647,12 @@ async function launchChrome(binary) {
   }
   try {
     let port = null
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 300 && !port && !gone; i++) {
       await sleep(100)
       const file = path.join(profile, 'DevToolsActivePort')
       if (fs.existsSync(file)) port = Number(fs.readFileSync(file, 'utf8').split('\n')[0]) || null
     }
-    if (!port) fail('Chrome did not start')
+    if (!port) fail('Chrome did not start' + (stderr.trim() ? ': ' + stderr.trim().split('\n').slice(-3).join(' | ') : ''))
     const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
     const page = pages.find(p => p.type === 'page')
     if (!page) fail('Chrome has no page')
@@ -851,4 +860,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { config, scoped, forbidden, secret, secretValue, parseShots, chromePath, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }

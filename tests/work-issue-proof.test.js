@@ -351,6 +351,13 @@ test('shots are name=path with an optional script, or a branch switch', () => {
   assert.throws(() => proof.parseShots(['@a..b']), /not a branch/)
 })
 
+test('Chrome runs without its sandbox only on Linux CI runners', () => {
+  assert.ok(proof.chromeArgs('/p', { platform: 'linux', env: { CI: 'true' } }).includes('--no-sandbox'))
+  assert.ok(!proof.chromeArgs('/p', { platform: 'linux', env: {} }).includes('--no-sandbox'))
+  assert.ok(!proof.chromeArgs('/p', { platform: 'darwin', env: { CI: 'true' } }).includes('--no-sandbox'))
+  assert.strictEqual(proof.chromeArgs('/p', { platform: 'darwin', env: {} }).at(-1), 'about:blank')
+})
+
 test('capture-web refuses production and forbidden hosts before reading any secret', async () => {
   const out = tmp()
   const secretValue = () => { throw new Error('secret read') }
