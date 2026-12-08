@@ -88,3 +88,14 @@ test('the change record headings match in the skill and the implement prompt, wi
   }
   assert.doesNotMatch(doc, /three architect agents/)
 })
+
+test('a combined PR fills each template line per issue instead of pointing to appended records', () => {
+  const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8')
+  const createPr = read('skills', 'create-pr', 'SKILL.md')
+  const workIssue = read('skills', 'work-issue', 'SKILL.md')
+  assert.doesNotMatch(createPr, /See the change record of each issue below/)
+  assert.ok(createPr.includes('**issue branches**'))
+  assert.ok(createPr.includes('#123: AI (obvious). #124: Jane Doe.'))
+  assert.ok(workIssue.includes('pass `create-pr` the **issue branches** argument'))
+  assert.doesNotMatch(workIssue, /change record as the body addendum/)
+})
