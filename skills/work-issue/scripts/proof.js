@@ -5,7 +5,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { spawnSync } = require('node:child_process')
+const net = require('node:net')
+const { spawn, spawnSync } = require('node:child_process')
 
 const PLAN = /^[a-z][a-z0-9_-]{0,31}$/
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
@@ -20,7 +21,10 @@ const LOCK_STALE_MS = 10 * 60 * 1000
 const BRANCH = 'pr-proof'
 const LOGINS = ['email', 'email-code', 'email-link', 'password', 'password+totp']
 const PROD = /^prod(uction)?$/i
-const OP_REF = /^op:\/\/[^\n\r\t"'`$\\|&<>;]+$/
+const OP_REF = /^op:\/\/[^\n\r\t"'`$\\|&<>;{}]+$/
+const SECRET_KEY = /^PROOF_(PASSWORD|TOTP)_[A-Z0-9_]+$/
+const BROKER_MAX_MS = 12 * 60 * 60 * 1000
+const BROKER_ANSWER_MS = 180000
 
 function fail(message) {
   const error = new Error(message)
@@ -115,17 +119,265 @@ function config(rawEnv, profile) {
   return { enabled: missing.length === 0 && refused.length === 0, missing, refused, backend: env.PROOF_BACKEND || null, login, platforms: p, plans: Object.keys(accounts) }
 }
 
-function secret(env, name, kind, { run = spawnSync } = {}) {
+function refFor(env, name, kind) {
   if (!PLAN.test(String(name))) fail('account ' + JSON.stringify(name) + ' is not an account name')
   if (kind !== 'password' && kind !== 'otp') fail('secret kind must be password or otp')
   const key = (kind === 'password' ? 'PROOF_PASSWORD_' : 'PROOF_TOTP_') + suffix(name)
   const ref = String(env[key] ?? '')
   if (!ref) fail(key + ' is not set')
   if (!OP_REF.test(ref)) fail(key + ' must be a 1Password op:// reference')
+  return { key, ref }
+}
+
+function seedRef(ref) {
+  const [base, query = ''] = String(ref).split('?')
+  const rest = query.split('&').filter(p => p && !/^attribute=otp$/i.test(p))
+  return rest.length ? base + '?' + rest.join('&') : base
+}
+
+function secret(env, name, kind, { run = spawnSync } = {}) {
+  const { key, ref } = refFor(env, name, kind)
   const target = kind === 'otp' && !/[?&]attribute=otp\b/.test(ref) ? ref + (ref.includes('?') ? '&' : '?') + 'attribute=otp' : ref
   const out = run('op', ['read', '--no-newline', target], { encoding: 'utf8', timeout: 30000 })
   if (out.status !== 0 || !String(out.stdout ?? '')) fail('op read failed for ' + key + ' (is 1Password unlocked?)')
   return String(out.stdout)
+}
+
+function base32(text) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const clean = String(text).toUpperCase().replace(/[\s=-]/g, '')
+  if (!clean || /[^A-Z2-7]/.test(clean)) fail('the one-time password field is not a base32 secret or an otpauth:// URI')
+  let bits = 0
+  let value = 0
+  const bytes = []
+  for (const char of clean) {
+    value = (value << 5) | alphabet.indexOf(char)
+    bits += 5
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff)
+      bits -= 8
+    }
+  }
+  return Buffer.from(bytes)
+}
+
+function totp(seed, now = Date.now()) {
+  let secretText = String(seed).trim()
+  let digits = 6
+  let period = 30
+  let algorithm = 'sha1'
+  if (/^otpauth:\/\//i.test(secretText)) {
+    const uri = new URL(secretText)
+    secretText = uri.searchParams.get('secret') ?? ''
+    digits = Number(uri.searchParams.get('digits') ?? 6)
+    period = Number(uri.searchParams.get('period') ?? 30)
+    algorithm = String(uri.searchParams.get('algorithm') ?? 'SHA1').toLowerCase()
+  }
+  if (![6, 7, 8].includes(digits) || !Number.isInteger(period) || period < 1 || period > 300 || !['sha1', 'sha256', 'sha512'].includes(algorithm)) fail('the otpauth:// URI has unsupported digits, period or algorithm')
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(now / 1000 / period)))
+  const mac = crypto.createHmac(algorithm, base32(secretText)).update(counter).digest()
+  const offset = mac[mac.length - 1] & 0x0f
+  const binary = mac.readUInt32BE(offset) & 0x7fffffff
+  return String(binary % 10 ** digits).padStart(digits, '0')
+}
+
+function sessionPid(env) {
+  const raw = String(env.CLAUDE_PID ?? '')
+  return /^\d{2,10}$/.test(raw) ? Number(raw) : null
+}
+
+function brokerOn(env) {
+  return sessionPid(env) !== null && !/^(off|0|false|no)$/i.test(String(env.PROOF_BROKER ?? ''))
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+function brokerSocket(env) {
+  const pid = sessionPid(env)
+  if (pid === null) fail('CLAUDE_PID is not set: the secret broker only runs inside Claude Code')
+  const cache = env.XDG_CACHE_HOME || path.join(env.HOME || os.homedir(), '.cache')
+  const dir = path.join(cache, 'co-dev', 'proof-broker')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const stat = fs.statSync(dir)
+  if (!stat.isDirectory() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) fail(dir + ' is not a directory owned by you')
+  if ((stat.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
+  return path.join(dir, pid + '.sock')
+}
+
+function secretRefs(env) {
+  const refs = new Set()
+  for (const [key, value] of Object.entries(env)) {
+    const kind = SECRET_KEY.exec(key)
+    if (!kind || !OP_REF.test(String(value))) continue
+    refs.add(kind[1] === 'TOTP' ? seedRef(value) : String(value))
+  }
+  return [...refs]
+}
+
+function injectAll(refs, { run = spawnSync } = {}) {
+  if (!refs.length) return new Map()
+  for (const ref of refs) if (!OP_REF.test(ref)) fail('not a 1Password op:// reference')
+  const template = refs.map((ref, i) => '<<' + i + '>>{{ ' + ref + ' }}<</' + i + '>>').join('\n') + '\n'
+  const out = run('op', ['inject'], { input: template, encoding: 'utf8', timeout: BROKER_ANSWER_MS - 10000 })
+  if (out.status !== 0) fail('1Password did not unlock or could not read a PROOF_* reference')
+  const text = String(out.stdout ?? '')
+  const values = new Map()
+  refs.forEach((ref, i) => {
+    const match = new RegExp('<<' + i + '>>([\\s\\S]*?)<</' + i + '>>').exec(text)
+    if (!match || !match[1]) fail('1Password returned no value for a PROOF_* reference')
+    values.set(ref, match[1])
+  })
+  return values
+}
+
+function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => process.exit(code), checkMs = 5000 } = {}) {
+  const pid = sessionPid(env)
+  const sock = brokerSocket(env)
+  const started = now()
+  const values = new Map()
+  const failed = new Map()
+
+  const resolve = refs => {
+    const wanted = refs.filter(ref => !values.has(ref) && !failed.has(ref))
+    if (!wanted.length) return
+    try {
+      for (const [ref, value] of injectAll(wanted, { run })) values.set(ref, value)
+    } catch (error) {
+      for (const ref of wanted) failed.set(ref, error.message)
+    }
+  }
+
+  const server = net.createServer(conn => {
+    let buffer = ''
+    conn.setEncoding('utf8')
+    conn.on('error', () => {})
+    conn.on('data', chunk => {
+      buffer += chunk
+      if (!buffer.includes('\n')) {
+        if (buffer.length > 4096) conn.destroy()
+        return
+      }
+      let request
+      try {
+        request = JSON.parse(buffer.slice(0, buffer.indexOf('\n')))
+      } catch {
+        return conn.end(JSON.stringify({ error: 'bad request' }) + '\n')
+      }
+      if (request?.stop === true) {
+        conn.end(JSON.stringify({ stopped: true }) + '\n')
+        return stop(0)
+      }
+      const ref = String(request?.ref ?? '')
+      if (!OP_REF.test(ref)) return conn.end(JSON.stringify({ error: 'not a 1Password op:// reference' }) + '\n')
+      resolve([ref])
+      conn.end(JSON.stringify(values.has(ref) ? { value: values.get(ref) } : { error: failed.get(ref) }) + '\n')
+    })
+  })
+
+  let timer = null
+  function stop(code) {
+    clearInterval(timer)
+    server.close()
+    fs.rmSync(sock, { force: true })
+    values.clear()
+    exit(code)
+  }
+
+  return new Promise((ready, reject) => {
+    const listen = () => server.listen(sock, () => {
+      fs.chmodSync(sock, 0o600)
+      timer = setInterval(() => {
+        if (!alive(pid) || now() - started > BROKER_MAX_MS) stop(0)
+      }, checkMs)
+      timer.unref?.()
+      process.once?.('SIGTERM', () => stop(0))
+      ready({ sock, stop })
+      setImmediate(() => resolve(secretRefs(env)))
+    })
+    server.once('error', error => {
+      if (error.code !== 'EADDRINUSE') return reject(error)
+      const probe = net.connect(sock)
+      probe.once('connect', () => {
+        probe.destroy()
+        exit(0)
+        ready(null)
+      })
+      probe.once('error', () => {
+        fs.rmSync(sock, { force: true })
+        server.once('error', reject)
+        listen()
+      })
+    })
+    listen()
+  })
+}
+
+function ask(sock, request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const conn = net.connect(sock)
+    let buffer = ''
+    const timer = setTimeout(() => {
+      conn.destroy()
+      reject(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }))
+    }, timeoutMs)
+    conn.setEncoding('utf8')
+    conn.once('connect', () => conn.write(JSON.stringify(request) + '\n'))
+    conn.on('data', chunk => { buffer += chunk })
+    conn.once('error', error => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    conn.once('end', () => {
+      clearTimeout(timer)
+      try {
+        resolve(JSON.parse(buffer))
+      } catch {
+        reject(new Error('the secret broker sent no answer'))
+      }
+    })
+  })
+}
+
+function startBroker(env) {
+  const child = spawn(process.execPath, [__filename, 'broker'], { detached: true, stdio: 'ignore', env })
+  child.unref()
+}
+
+async function brokered(rawEnv, env, name, kind, { start = startBroker, answerMs = BROKER_ANSWER_MS, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  const { key, ref } = refFor(env, name, kind)
+  const want = kind === 'otp' ? seedRef(ref) : ref
+  const sock = brokerSocket(rawEnv)
+  let reply = null
+  try {
+    reply = await ask(sock, { ref: want }, answerMs)
+  } catch (error) {
+    if (error.code === 'ETIMEDOUT') fail('1Password did not answer within ' + Math.round(answerMs / 1000) + ' s for ' + key)
+    start(rawEnv)
+    for (let i = 0; i < 50 && reply === null; i++) {
+      await sleep(200)
+      try {
+        reply = await ask(sock, { ref: want }, answerMs)
+      } catch (retry) {
+        if (retry.code === 'ETIMEDOUT') fail('1Password did not answer within ' + Math.round(answerMs / 1000) + ' s for ' + key)
+      }
+    }
+  }
+  if (reply === null) fail('the secret broker did not start')
+  if (reply.error !== undefined || typeof reply.value !== 'string') fail(key + ': ' + (reply.error || 'no value') + ' (1Password is asked once per Claude Code session; run proof.js broker stop to ask again)')
+  return kind === 'otp' ? totp(reply.value) : reply.value
+}
+
+async function secretValue(rawEnv, env, name, kind) {
+  if (brokerOn(rawEnv)) return brokered(rawEnv, env, name, kind)
+  return secret(env, name, kind)
 }
 
 function toIosPasteboard(value, { run = spawnSync } = {}) {
@@ -359,13 +611,24 @@ async function main(argv, rawEnv = process.env) {
   const env = ['account', 'extract', 'rewrite', 'lock', 'secret'].includes(command) ? scoped(rawEnv, f.profile) : rawEnv
   switch (command) {
     case 'secret': {
-      const value = secret(env, f._[0], f._[1])
+      const value = await secretValue(rawEnv, env, f._[0], f._[1])
       if (f.into === 'ios-pasteboard') {
         toIosPasteboard(value)
         return { copied: true }
       }
       if (f.into !== undefined) fail('--into only accepts ios-pasteboard')
       return { value }
+    }
+    case 'broker': {
+      if (f._[0] === 'stop') {
+        try {
+          return await ask(brokerSocket(rawEnv), { stop: true }, 5000)
+        } catch {
+          return { stopped: false }
+        }
+      }
+      await serveBroker(rawEnv)
+      return new Promise(() => {})
     }
     case 'account': return { email: account(env, f._[0]) }
     case 'extract': return extract(env, readStdin(), { to: f.to, since: f.since }) ?? { code: null, link: null }
@@ -387,7 +650,7 @@ async function main(argv, rawEnv = process.env) {
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | account <plan> | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
   }
 }
 
@@ -400,4 +663,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { config, scoped, forbidden, secret, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { config, scoped, forbidden, secret, secretValue, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
