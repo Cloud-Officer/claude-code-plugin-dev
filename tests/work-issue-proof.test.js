@@ -448,4 +448,6 @@ test('check accepts a captured proof or a real failure and rejects deferrals', (
   assert.throws(() => proof.checkProof(body('Pending: screens are posted on the issue after the PR opens.')), /Pending/)
   assert.throws(() => proof.checkProof(body('Skipped: no time.')), /cannot skip/)
   assert.throws(() => proof.checkProof(body('')), /empty/)
+  assert.throws(() => proof.checkProof(body('<!<!-- -->-- rc backend, commit `2c73524`: on the issue -->')), /empty/)
+  assert.throws(() => proof.checkProof(body('<!-- rc backend, commit `2c73524`: on the issue')), /empty/)
 })

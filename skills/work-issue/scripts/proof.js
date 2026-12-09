@@ -494,7 +494,13 @@ const NONE_CODES = ['build-failed', 'device-failed', 'backend-down', 'login-fail
 function visualProofSection(markdown) {
   const text = String(markdown).replace(/\r\n/g, '\n')
   const match = /^## Visual proof[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)
-  return (match ? match[1] : text).replace(/<!--[\s\S]*?-->/g, '').trim()
+  let body = match ? match[1] : text
+  let previous
+  do {
+    previous = body
+    body = body.replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, '')
+  } while (body !== previous)
+  return body.trim()
 }
 
 function checkProof(markdown, { uiChange = true } = {}) {
