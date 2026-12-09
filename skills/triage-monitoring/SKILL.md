@@ -1,6 +1,6 @@
 ---
 name: triage-monitoring
-description: Triage production, RC, or beta health across every repo of a project at once — web, backend, workers, and mobile — and across every tenant database the project declares. Reads the app's own admin monitoring dashboard (failed messages, flattening in error, invalid or missing items, late reminders), New Relic APM errors, logs and open incidents, CloudWatch alarms and log groups found in the IaC repo, Heroku logs, Crashlytics, and Zendesk support tickets; groups the negative signals into findings, investigates each in the database, code, and recent PRs, checks whether an open issue already tracks it, and prints a severity-ranked table of proposed issues to open with create-issue. Use when the user wants to investigate monitoring issues, triage production, check prod/rc/beta health, review failed messages or errors, see what customers are reporting to support, look at what is broken in production, run a monitoring sweep, or find untracked production problems.
+description: Triage production, RC, or beta health across every repo of a project at once — web, backend, workers, and mobile — and across every tenant database the project declares. Reads the app's own admin monitoring dashboard (failed messages, flattening in error, invalid or missing items, late reminders), New Relic APM errors, logs and open incidents, CloudWatch alarms and log groups found in the IaC repo, Heroku logs, Crashlytics, and Zendesk support tickets; groups the negative signals into findings, investigates each in the database, code, and recent PRs, checks whether an open issue already tracks it, and prints one severity-ranked list of findings, each with its details and one proposed action. Use when the user wants to investigate monitoring issues, triage production, check prod/rc/beta health, review failed messages or errors, see what customers are reporting to support, look at what is broken in production, run a monitoring sweep, or find untracked production problems.
 allowed-tools: Read, Grep, Glob, Agent, AskUserQuestion, Skill, Bash(curl:*), Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(newrelic:*), Bash(aws:*), Bash(heroku:*), Bash(bq:*), Bash(gcloud:*), Bash(printenv:*), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), mcp__newrelic__*, mcp__aws__aws___run_script, mcp__plugin_co-dev_aws__aws___run_script, mcp__bigquery__*, mcp__github__search_issues, mcp__plugin_co-dev_github__search_issues, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__github__list_issues, mcp__plugin_co-dev_github__list_issues, mcp__github__search_pull_requests, mcp__plugin_co-dev_github__search_pull_requests, mcp__github__list_commits, mcp__plugin_co-dev_github__list_commits, mcp__github__add_issue_comment, mcp__plugin_co-dev_github__add_issue_comment, mcp__atlassian__searchJiraIssuesUsingJql, mcp__atlassian__getJiraIssue, mcp__atlassian__addCommentToJiraIssue
 ---
 
@@ -43,7 +43,7 @@ Never print a secret. List environment variables by name only: `printenv | cut -
 
 Some projects run one codebase for several tenants (brands), each in its own database with the same schema, such as UGM's `pnp_api`, `pawpatrol` and `ramadan`. `DB_TENANTS` in the top folder's `.envrc` declares them as space-separated `<tenant>=<database>` entries; a bare `<tenant>` means the database has the tenant's name (`pnp=pnp_api pawpatrol ramadan`). It holds no secret: read it with `printenv DB_TENANTS`. Names must match `^[A-Za-z0-9_]+$`; stop and name the bad entry otherwise.
 
-- When `DB_TENANTS` is unset or has one entry, the project has one tenant: every step runs as written and the report has no tenant column.
+- When `DB_TENANTS` is unset or has one entry, the project has one tenant: every step runs as written and the report names no tenant.
 - With several tenants, every step below runs for each tenant selected by `--tenant`, and every signal and finding carries the tenants it was seen in.
 - A tenant kept apart by a column inside one shared database (such as a `clinic_id`) is not a tenant here.
 
@@ -201,7 +201,7 @@ Assign exactly one severity from `create-issue`'s closed set:
 
 Support tickets raise severity, never lower it: a finding with support tickets in the window is at least **Medium**, and at least **High** when it has five or more tickets, any urgent ticket, or tickets that grew sharply against both comparison windows. A `support`-only finding is rated by the effect the customers describe.
 
-`rc` and `beta` findings are rated by what they would do once they reach production, and the table labels them with their env so a beta Critical is read as "blocks the release".
+`rc` and `beta` findings are rated by what they would do once they reach production, and the report labels them with their env so a beta Critical is read as "blocks the release".
 
 ## Step 7: Already tracked?
 
@@ -225,27 +225,54 @@ Tenants: pnp ✓ · pawpatrol ✓ · ramadan not provisioned in prod
 Below the radar: <n> minor findings not listed
 ```
 
-Print the `Tenants:` line only when the project has several tenants. With several tenants, add a `Tenant` column after `Env` holding the tenants the finding was seen in (`all`, `pnp, pawpatrol`, or `shared`), and give the volume per tenant in the lines after the table.
+Print the `Tenants:` line only when the project has several tenants.
 
-Then one table with every finding that is not Info, sorted by severity, then volume:
+Then a severity summary, one row per level that has findings (the report-card mod reads it for its headline):
 
-| # | Sev | Env | Area | Finding | Volume (window · prev · 7d ago) | Tickets | Since | Sources | Likely cause | Status | Proposal |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Critical | prod | worker | `SendEmailMessage` failing — SMTP timeout | 234 · 3 · 0 | 9 | Oct 22 14:10 | dashboard, NR pnp-worker-prod, zendesk | Mailer DSN changed in #812 (high) | New | Create issue in `pnp-api` |
-| 2 | High | prod | ios | Crash in `PlayerView.swift:88` on 5.4.0 | 61 · 0 · 0 | 2 | Oct 23 08:02 | crashlytics | Nil asset after #340 (medium) | Regression of #301 | Create issue in `pnp-ios` |
-| 3 | Medium | prod | api | Flattening TIMEOUT backlog | 12 · 14 · 11 | 0 | Sep 30 | dashboard | Not growing; old rows never cleared | Tracked #776 | Comment on #776 |
+| Sev | Count |
+| --- | --- |
+| High | 1 |
+| Medium | 2 |
 
-`Area` is web, api, worker, grpc, ios, android, infra, data, or support. `Tickets` is the number of Zendesk tickets in the window attached to the finding. `Status` is New, Tracked #n, Regression of #n, or Possible match #n. Keep the cells short. After the table, give a few lines per row with the evidence, the `repo/path:line` references, sample ids, and up to three Zendesk ticket ids with a one-line paraphrase of what the customers report (never a quote that carries personal data).
+Then **one numbered list** with every finding that is not Info, sorted by severity, then volume. This list is the whole report: never print the findings as a wide table, as `Field: value` rows, or as a second section of details after the list. Each finding is one block, in this exact shape:
 
-End the run with one line: `Reply with the row numbers to create or comment on (for example "create 1, 3" or "all Critical and High").` Then stop. Do not ask with `AskUserQuestion`, do not offer a menu, and do not create or comment on anything until the user asks for specific rows in a later message. The user reads the report first and decides in their own time.
+```markdown
+**1. High · prod · pnp: Undefined array key "peopleNage" in `ChoiceAnswerChecker`**
 
-When the user asks for rows, act only on those rows. For each requested **create**, invoke `create-issue` through `Skill`. Pass it the target repo (run it from that repo's folder, `cd` in its own call), the severity from the table, the type `bug`, the label `monitoring`, and a body made of the finding's affected tenants (when there are several), evidence, investigation, suggested fix, and the linked Zendesk ticket ids (ids only, no customer details). End the body with the hidden marker `<!-- triage-monitoring:fp=<fingerprint> -->` so the next run's Step 7 finds it. For each approved **comment**, post it to the matched issue with the GitHub or Jira comment tool. Report the URL of each issue or comment created, and any create that failed.
+- **Where:** api, grpc, worker · since Dec 8 15:16 · seen in New Relic (9 of 10 alerts), CloudWatch
+- **How much:** 2,200 in this window · 0 in the window before · 0 the same window 7 days ago · 0 support tickets
+- **What happens:** Answer checks for the "peopleNage" question read a key that is not there, so the answer is scored as missing and a warning is logged on every request.
+- **Evidence:** `pnp-api/src/Checker/ChoiceAnswerChecker.php:88`; sample answer ids 81234, 81240; first seen 4 min after the 11.22.7 deploy.
+- **Likely cause:** DEV-7205 (shipped in 11.22.7) reads the answer key with the wrong case. Confidence: high.
+- **Status:** Tracked by DEV-7229 (fix merged, not released yet).
+- **Proposal:** Comment on DEV-7229 with the fresh counts and the sample ids.
+- **Outside this skill:** Release the DEV-7229 fix.
+```
+
+- The heading holds the number, severity, env, tenants (`all`, `pnp, pawpatrol` or `shared`; only with several tenants) and the finding in a few words.
+- **Where** is the area (web, api, worker, grpc, ios, android, infra, data or support), when it started, and the sources that saw it.
+- **How much** spells out the three windows in words, never as bare `a · b · c` numbers, and adds the volume per tenant when there are several. Add the share of users or installs affected when it is known.
+- **What happens** is one or two plain sentences: what fails and what a user sees. **Evidence** holds the `repo/path:line` references, sample ids and the query or alert behind the numbers.
+- Add a **Customers say:** line only when the finding has Zendesk tickets: up to three ticket ids, each with a one-line paraphrase (never a quote that carries personal data).
+- **Likely cause** ends with its confidence (high, medium or low).
+- **Status** is New, `Tracked by <issue>`, `Regression of <issue>` or `Possible match <issue>`, with the issue's state when it matters (fix merged, fix released, in review).
+- **Proposal** is exactly one action this skill can take when the user accepts it, written as one of:
+  - `Create an issue in <repo>: "<draft title>"`
+  - `Comment on <issue>: <what the comment adds>`
+  - `None: <why>` (for example, tracked and nothing changed since)
+- **Outside this skill** lists what a person has to do that this skill never does, such as releasing a fix, rolling back a deploy, retrying failed messages or checking with infra. Leave the line out when there is nothing.
+
+Separate findings with a blank line. Keep every line short enough to read without scrolling.
+
+End the run with one line: `Reply with the finding numbers whose proposal you accept (for example "1, 3" or "all Critical and High").` Then stop. Do not ask with `AskUserQuestion`, do not offer a menu, and do not create or comment on anything until the user asks for specific findings in a later message. The user reads the report first and decides in their own time.
+
+When the user names findings, act only on those findings and only on their **Proposal** line. For each accepted **create**, invoke `create-issue` through `Skill`. Pass it the target repo (run it from that repo's folder, `cd` in its own call), the severity from the report, the type `bug`, the label `monitoring`, and a body made of the finding's affected tenants (when there are several), evidence, investigation, suggested fix, and the linked Zendesk ticket ids (ids only, no customer details). End the body with the hidden marker `<!-- triage-monitoring:fp=<fingerprint> -->` so the next run's Step 7 finds it. For each accepted **comment**, post it to the matched issue with the GitHub or Jira comment tool. Report the URL of each issue or comment created, and any create that failed.
 
 ## Rules
 
 - Same environment everywhere: every database query, New Relic entity, log group, alarm, and app in one run belongs to `--env`. Prefix database results with `[<env>]`, or `[<env>/<tenant>]` with several tenants, as `query-db` does.
 - Every tenant selected by `--tenant` is swept. Never skip one silently: a tenant that is not provisioned in `--env` is named in the header.
 - Never continue past a detected but unreachable source without the user's answer (Step 1).
-- Never write anywhere until the user, after the Step 8 report, asks for specific rows. Never prompt for that choice; the run ends with the report. Data-fixing actions (retrying failed messages, clearing queues) can appear as suggested follow-ups in an issue body, never as something this skill runs.
+- Never write anywhere until the user, after the Step 8 report, names specific findings. Never prompt for that choice; the run ends with the report. Data-fixing actions (retrying failed messages, clearing queues) can appear as suggested follow-ups in an issue body, never as something this skill runs.
 - Never print secrets or personal data. Refer to records and Zendesk tickets by id. Zendesk is read-only too: never reply to, update, tag, or close a ticket.
 - Keep queries bounded: always filter by time window or `LIMIT`, and never run a full-table scan on a large production table without an indexed filter.
