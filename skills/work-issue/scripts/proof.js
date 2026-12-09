@@ -489,6 +489,31 @@ function proofLine({ backend, device, plans, sha, head, link }) {
   return stale ? line + ' — **out of date**: captured at `' + short + '`, the branch is now at `' + String(head).slice(0, 7) + '`' : line
 }
 
+const NONE_CODES = ['build-failed', 'device-failed', 'backend-down', 'login-failed', 'no-login-email', '1password-locked', 'account-locked', 'screen-unreachable']
+
+function visualProofSection(markdown) {
+  const text = String(markdown).replace(/\r\n/g, '\n')
+  const match = /^## Visual proof[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)
+  return (match ? match[1] : text).replace(/<!--[\s\S]*?-->/g, '').trim()
+}
+
+function checkProof(markdown, { uiChange = true } = {}) {
+  const body = visualProofSection(markdown)
+  if (!body) fail('the Visual proof section is empty')
+  if (/^Pending:/.test(body)) fail('the Visual proof is still Pending: run P5 and replace it with the proof.js line output first')
+  if (/^Skipped:/.test(body)) {
+    if (uiChange && !/^Skipped: (proof not configured|refused)/.test(body)) fail('a UI change cannot skip the proof unless proof is not configured or refused')
+    return { ok: true, kind: 'skipped' }
+  }
+  const none = /^None: ([a-z0-9-]+): \S/.exec(body)
+  if (/^None:/.test(body)) {
+    if (!none || !NONE_CODES.includes(none[1])) fail('None: needs a failure code (None: <' + NONE_CODES.join('|') + '>: <what failed>); a proof that was not attempted is not a failure')
+    return { ok: true, kind: 'none', code: none[1] }
+  }
+  if (/commit `[0-9a-f]{7}`/.test(body)) return { ok: true, kind: 'captured', stale: /out of date/.test(body) }
+  fail('the Visual proof section holds neither a proof.js line, a Skipped: reason nor a None: failure code')
+}
+
 function git(cwd, args, options = {}) {
   const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 120000, ...options })
   if (result.status !== 0) fail('git ' + args[0] + ' failed: ' + String(result.stderr || result.error || '').trim())
@@ -844,10 +869,11 @@ async function main(argv, rawEnv = process.env) {
       return { locked: true }
     }
     case 'line': return { line: proofLine({ backend: f.backend, device: f.device, plans: f.plans, sha: f.sha, head: f.head, link: f.link }) }
+    case 'check': return checkProof(f.file && f.file !== true ? fs.readFileSync(f.file, 'utf8') : readStdin(), { uiChange: f['no-ui'] !== true })
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
   }
 }
 
@@ -860,4 +886,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
