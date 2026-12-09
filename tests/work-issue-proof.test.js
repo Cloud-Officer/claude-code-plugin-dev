@@ -437,3 +437,17 @@ test('capture-web signs in with password and TOTP once and captures every shot',
     server.close()
   }
 })
+
+test('check accepts a captured proof or a real failure and rejects deferrals', () => {
+  const body = section => '## Docs\n\n- none\n\n## Visual proof\n\n<!-- note -->\n' + section + '\n\n## Differences from plan\n\nnone\n'
+  assert.strictEqual(proof.checkProof(body('rc backend · iPhone 18 Pro Max, commit `2c73524`: [screens on the issue](https://x)')).kind, 'captured')
+  assert.strictEqual(proof.checkProof(body('None: no-login-email: nothing arrived in 2 minutes.')).code, 'no-login-email')
+  assert.strictEqual(proof.checkProof(body('Skipped: backend-only change.'), { uiChange: false }).kind, 'skipped')
+  assert.throws(() => proof.checkProof(body('None: not captured in this batch; QA checks the screens.')), /failure code/)
+  assert.throws(() => proof.checkProof(body('None: later: QA will check.')), /failure code/)
+  assert.throws(() => proof.checkProof(body('Pending: screens are posted on the issue after the PR opens.')), /Pending/)
+  assert.throws(() => proof.checkProof(body('Skipped: no time.')), /cannot skip/)
+  assert.throws(() => proof.checkProof(body('')), /empty/)
+  assert.throws(() => proof.checkProof(body('<!<!-- -->-- rc backend, commit `2c73524`: on the issue -->')), /empty/)
+  assert.throws(() => proof.checkProof(body('<!-- rc backend, commit `2c73524`: on the issue')), /empty/)
+})
