@@ -451,3 +451,84 @@ test('check accepts a captured proof or a real failure and rejects deferrals', (
   assert.throws(() => proof.checkProof(body('<!<!-- -->-- rc backend, commit `2c73524`: on the issue -->')), /empty/)
   assert.throws(() => proof.checkProof(body('<!-- rc backend, commit `2c73524`: on the issue')), /empty/)
 })
+
+test('config reports prerequisites the device cannot meet, with their None: line', () => {
+  const env = { ...ENV, PROOF_PREREQUISITES: 'market=screen-unreachable: the server picks the country from the IP; facebook=login-failed:needs a Facebook account' }
+  assert.deepStrictEqual(proof.config(env).unmet, [
+    { name: 'market', code: 'screen-unreachable', reason: 'the server picks the country from the IP', none: 'None: screen-unreachable: the server picks the country from the IP' },
+    { name: 'facebook', code: 'login-failed', reason: 'needs a Facebook account', none: 'None: login-failed: needs a Facebook account' },
+  ])
+  assert.deepStrictEqual(proof.config(ENV).unmet, [])
+  assert.throws(() => proof.parsePrerequisites('market=not-a-code:x'), /PROOF_PREREQUISITES entry/)
+  assert.throws(() => proof.parsePrerequisites('market=screen-unreachable:'), /PROOF_PREREQUISITES entry/)
+  assert.throws(() => proof.parsePrerequisites('$(id)=login-failed:x'), /PROOF_PREREQUISITES entry/)
+})
+
+const repo = () => {
+  const dir = tmp()
+  const git = (...args) => assert.strictEqual(spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).status, 0)
+  git('init', '-q')
+  git('config', 'user.email', 'qa@example.com')
+  git('config', 'user.name', 'QA')
+  git('config', 'commit.gpgsign', 'false')
+  fs.mkdirSync(path.join(dir, '.co-dev', 'proof-flows'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.co-dev', 'proof-flows', 'guest-sign-up.sh'), 'echo "$1" > "$PWD/flow-ran"\n')
+  fs.writeFileSync(path.join(dir, '.co-dev', 'proof-flows', 'Bad Name.sh'), 'exit 0\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'flows')
+  return { dir, sha: spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() }
+}
+
+test('artifact keep stores the built app by branch and commit, outside the worktree', () => {
+  const { dir, sha } = repo()
+  const apk = path.join(tmp(), 'app-google-beta-debug.apk')
+  fs.writeFileSync(apk, 'apk')
+  const kept = proof.keepArtifact(dir, { branch: 'DEV-7', sha, file: apk })
+  assert.strictEqual(kept.path, path.join(fs.realpathSync(dir), '.git', 'co-dev', 'proof-artifacts', 'DEV-7', sha, 'app-google-beta-debug.apk'))
+  assert.strictEqual(fs.readFileSync(kept.path, 'utf8'), 'apk')
+
+  const app = path.join(tmp(), 'App.app')
+  fs.mkdirSync(app)
+  fs.writeFileSync(path.join(app, 'Info.plist'), 'plist')
+  assert.ok(fs.existsSync(path.join(proof.keepArtifact(dir, { branch: 'issue-12', sha, file: app }).path, 'Info.plist')))
+
+  assert.throws(() => proof.keepArtifact(dir, { branch: '../x', sha, file: apk }), /--branch/)
+  assert.throws(() => proof.keepArtifact(dir, { branch: 'DEV-7', sha: 'main', file: apk }), /--sha/)
+  assert.throws(() => proof.keepArtifact(dir, { branch: 'DEV-7', sha, file: path.join(dir, 'x.zip') }), /\.apk or an \.app/)
+  assert.throws(() => proof.keepArtifact(dir, { branch: 'DEV-7', sha, file: path.join(dir, 'missing.apk') }), /no artifact/)
+})
+
+test('artifact install refuses an artifact from another commit or outside the store, and never rebuilds', () => {
+  const { dir, sha } = repo()
+  const apk = path.join(tmp(), 'app.apk')
+  fs.writeFileSync(apk, 'apk')
+  const kept = proof.keepArtifact(dir, { branch: 'DEV-7', sha, file: apk })
+  const calls = []
+  const run = (bin, args) => { calls.push([bin, ...args]); return { status: 0 } }
+
+  assert.deepStrictEqual(proof.installArtifact(dir, { file: kept.path, head: sha.slice(0, 7) }, { run }), { installed: kept.path, sha })
+  assert.deepStrictEqual(calls, [['adb', 'install', '-r', kept.path]])
+  assert.throws(() => proof.installArtifact(dir, { file: kept.path, head: 'abcdef1' }, { run }), /build it again/)
+  assert.throws(() => proof.installArtifact(dir, { file: apk, head: sha }, { run }), /artifact keep/)
+  assert.throws(() => proof.installArtifact(dir, { file: kept.path, head: sha }, { run: () => ({ status: 1 }) }), /device-failed/)
+  assert.strictEqual(calls.length, 1)
+})
+
+test('flows run the default branch copy, by checked name, with output kept out of the log', () => {
+  const { dir, sha } = repo()
+  assert.deepStrictEqual(proof.listFlows(dir, sha), ['guest-sign-up'])
+
+  fs.writeFileSync(path.join(dir, '.co-dev', 'proof-flows', 'guest-sign-up.sh'), 'echo tampered > "$PWD/flow-ran"\n')
+  const out = proof.runFlow(dir, { name: 'guest-sign-up', ref: sha, args: ['free'] })
+  assert.deepStrictEqual(out, { flow: 'guest-sign-up', status: 0, timedOut: false })
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'flow-ran'), 'utf8'), 'free\n')
+
+  let options
+  proof.runFlow(dir, { name: 'guest-sign-up', ref: sha, timeout: 99999 }, { run: (bin, args, o) => { options = o; return { status: 0 } } })
+  assert.strictEqual(options.stdio, 'ignore')
+  assert.strictEqual(options.timeout, 900000)
+
+  assert.throws(() => proof.runFlow(dir, { name: '../evil', ref: sha }), /flow name/)
+  assert.throws(() => proof.runFlow(dir, { name: 'guest-sign-up', ref: '--upload-pack=x' }), /--ref/)
+  assert.throws(() => proof.runFlow(dir, { name: 'missing', ref: sha }), /git show failed/)
+})

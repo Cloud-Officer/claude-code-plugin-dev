@@ -20,6 +20,7 @@ const BUDGETS = [
 const MOBILE_FACTOR = 1.5
 const PROOF_ALLOWANCE = 10 * MIN
 const PROOF_SCRIPT = /work-issue\/scripts\/proof\.js\b/
+const DEVICE_COMMAND = /(?:^|[\s;&|(])(?:adb|emulator|xcrun\s+simctl)\s/
 const VERIFY_FLOOR_MS = 5 * MIN
 const VERIFY_RATIO = 3
 const MAX_FAILURES = 3
@@ -96,7 +97,7 @@ function isMobile(cwd) {
 }
 
 function fresh(input, deps) {
-  return { started: deps.now, waited: 0, idleSince: null, edits: 0, verify: 0, mobile: isMobile(input.cwd || '.'), runs: {}, told: {} }
+  return { started: deps.now, waited: 0, idleSince: null, edits: 0, verify: 0, proofMs: 0, mobile: isMobile(input.cwd || '.'), runs: {}, told: {} }
 }
 
 function isWorkIssue(name) {
@@ -195,7 +196,7 @@ function recordRun(input, state, deps) {
 function checkClock(state, deps) {
   const elapsed = deps.now - state.started - state.waited
   const budget = budgetFor(state)
-  const facts = minutes(elapsed) + ' min spent, ' + minutes(state.verify) + ' of them in test, lint or build commands, for a ' + budget.name + ' change (' + Math.max(state.edits, state.changed ?? 0) + ' edits)'
+  const facts = minutes(elapsed) + ' min spent, ' + minutes(state.verify) + ' of them in test, lint or build commands' + (state.proofMs ? ' and ' + minutes(state.proofMs) + ' in visual proof commands' : '') + ', for a ' + budget.name + ' change (' + Math.max(state.edits, state.changed ?? 0) + ' edits)'
 
   if (elapsed >= budget.stop && !state.told.stop) {
     state.told.stop = true
@@ -305,7 +306,9 @@ function decide(input, deps = defaults()) {
     return null
   }
   if (event === 'PostToolUse' && EDIT_TOOLS.has(input.tool_name)) state.edits++
-  if (input.tool_name === 'Bash' && PROOF_SCRIPT.test(String(input.tool_input?.command ?? ''))) state.proof = true
+  const command = String(input.tool_input?.command ?? '')
+  if (input.tool_name === 'Bash' && PROOF_SCRIPT.test(command)) state.proof = true
+  if (input.tool_name === 'Bash' && (PROOF_SCRIPT.test(command) || DEVICE_COMMAND.test(stripHeredocs(command)))) state.proofMs = (state.proofMs ?? 0) + Math.max(0, Number(input.duration_ms) || 0)
 
   const messages = [...(input.tool_name === 'Bash' ? recordRun(input, state, deps) : []), ...checkClock(state, deps)]
   save(file, state, deps)

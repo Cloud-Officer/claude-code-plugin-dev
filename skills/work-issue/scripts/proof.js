@@ -116,7 +116,16 @@ function config(rawEnv, profile) {
     if (login.startsWith('password') && !env['PROOF_PASSWORD_' + suffix(name)]) missing.push('PROOF_PASSWORD_' + suffix(name))
     if (login === 'password+totp' && !env['PROOF_TOTP_' + suffix(name)]) missing.push('PROOF_TOTP_' + suffix(name))
   }
-  return { enabled: missing.length === 0 && refused.length === 0, missing, refused, backend: env.PROOF_BACKEND || null, login, platforms: p, plans: Object.keys(accounts) }
+  const unmet = parsePrerequisites(env.PROOF_PREREQUISITES)
+  return { enabled: missing.length === 0 && refused.length === 0, missing, refused, backend: env.PROOF_BACKEND || null, login, platforms: p, plans: Object.keys(accounts), unmet }
+}
+
+function parsePrerequisites(value) {
+  return String(value ?? '').split(';').map(s => s.trim()).filter(Boolean).map(part => {
+    const match = /^([a-z][a-z0-9_-]{0,31})=([a-z0-9-]+):\s*(\S[^\n\r]*)$/.exec(part)
+    if (!match || !NONE_CODES.includes(match[2])) fail('PROOF_PREREQUISITES entry ' + JSON.stringify(part) + ' is not name=<' + NONE_CODES.join('|') + '>:<reason>')
+    return { name: match[1], code: match[2], reason: match[3].trim(), none: 'None: ' + match[2] + ': ' + match[3].trim() }
+  })
 }
 
 function refFor(env, name, kind) {
@@ -520,6 +529,71 @@ function checkProof(markdown, { uiChange = true } = {}) {
   fail('the Visual proof section holds neither a proof.js line, a Skipped: reason nor a None: failure code')
 }
 
+const ISSUE_BRANCH = /^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$/
+const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(apk|app)$/
+const FLOW = /^[a-z0-9][a-z0-9-]{0,63}$/
+const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/
+const FLOW_MAX_S = 900
+
+function gitOut(cwd, args) {
+  const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 120000 })
+  if (result.status !== 0) fail('git ' + args[0] + ' failed: ' + String(result.stderr || result.error || '').trim())
+  return result.stdout
+}
+
+function artifactStore(cwd) {
+  return path.join(gitOut(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim(), 'co-dev', 'proof-artifacts')
+}
+
+function keepArtifact(cwd, { branch, sha, file }) {
+  if (!ISSUE_BRANCH.test(String(branch))) fail('--branch must be issue-<n> or a Jira key')
+  if (!SHA.test(String(sha))) fail('--sha must be the commit SHA the artifact was built from')
+  if (!ARTIFACT.test(path.basename(String(file ?? '')))) fail('the artifact must be an .apk or an .app')
+  if (!fs.existsSync(file)) fail('no artifact at ' + JSON.stringify(file))
+  const to = path.join(artifactStore(cwd), branch, sha, path.basename(file))
+  fs.rmSync(path.dirname(to), { recursive: true, force: true })
+  fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
+  fs.cpSync(file, to, { recursive: true })
+  return { path: to, sha }
+}
+
+function installArtifact(cwd, { file, head }, { run = spawnSync } = {}) {
+  if (!SHA.test(String(head))) fail('--head must be the commit SHA the proof is for')
+  const store = artifactStore(cwd)
+  const resolved = path.resolve(String(file ?? ''))
+  const parts = path.relative(store, resolved).split(path.sep)
+  if (parts.length !== 3 || parts[0].startsWith('..') || !ISSUE_BRANCH.test(parts[0]) || !SHA.test(parts[1]) || !ARTIFACT.test(parts[2])) fail('install only takes an artifact kept with `proof.js artifact keep`')
+  if (!fs.existsSync(resolved)) fail('no artifact at ' + JSON.stringify(resolved))
+  const built = parts[1]
+  if (!built.startsWith(String(head)) && !String(head).startsWith(built)) fail('the artifact was built from ' + built.slice(0, 7) + ' but the branch is at ' + String(head).slice(0, 7) + ': build it again')
+  const out = resolved.endsWith('.apk')
+    ? run('adb', ['install', '-r', resolved], { stdio: 'ignore', timeout: 300000 })
+    : run('xcrun', ['simctl', 'install', 'booted', resolved], { stdio: 'ignore', timeout: 300000 })
+  if (out.status !== 0) fail('installing the artifact failed (device-failed)')
+  return { installed: resolved, sha: built }
+}
+
+function listFlows(cwd, ref = 'origin/HEAD') {
+  if (!GIT_REF.test(String(ref))) fail('--ref is not a git ref')
+  return gitOut(cwd, ['ls-tree', '--name-only', String(ref) + ':.co-dev/proof-flows']).split('\n').map(n => /^([a-z0-9][a-z0-9-]{0,63})\.sh$/.exec(n)?.[1]).filter(Boolean)
+}
+
+function runFlow(cwd, { name, ref = 'origin/HEAD', timeout = 300, args = [] }, { run = spawnSync, env = process.env } = {}) {
+  if (!FLOW.test(String(name))) fail('flow name must match ' + FLOW)
+  if (!GIT_REF.test(String(ref))) fail('--ref is not a git ref')
+  const script = gitOut(cwd, ['show', String(ref) + ':.co-dev/proof-flows/' + name + '.sh'])
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-flow-'))
+  try {
+    const file = path.join(dir, name + '.sh')
+    fs.writeFileSync(file, script, { mode: 0o700 })
+    const seconds = Math.min(Math.max(1, Number(timeout) || 300), FLOW_MAX_S)
+    const out = run('bash', [file, ...args.map(String)], { cwd, env, stdio: 'ignore', timeout: seconds * 1000, killSignal: 'SIGKILL' })
+    return { flow: name, status: out.status, timedOut: out.status === null }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 function git(cwd, args, options = {}) {
   const result = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 120000, ...options })
   if (result.status !== 0) fail('git ' + args[0] + ' failed: ' + String(result.stderr || result.error || '').trim())
@@ -879,7 +953,17 @@ async function main(argv, rawEnv = process.env) {
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>...')
+    case 'artifact': {
+      if (f._[0] === 'keep') return keepArtifact(process.cwd(), { branch: f.branch, sha: f.sha, file: f._[1] })
+      if (f._[0] === 'install') return installArtifact(process.cwd(), { file: f._[1], head: f.head })
+      return fail('usage: proof.js artifact keep --branch <branch> --sha <sha> <path> | artifact install --head <sha> <path>')
+    }
+    case 'flow': {
+      if (f._[0] === 'list') return { flows: listFlows(process.cwd(), f.ref === true ? undefined : f.ref) }
+      if (f._[0] === 'run') return runFlow(process.cwd(), { name: f._[1], ref: f.ref === true ? undefined : f.ref, timeout: f.timeout, args: f._.slice(2) })
+      return fail('usage: proof.js flow list [--ref <ref>] | flow run <name> [--ref <ref>] [--timeout <s>] [args...]')
+    }
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
   }
 }
 
@@ -892,4 +976,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }

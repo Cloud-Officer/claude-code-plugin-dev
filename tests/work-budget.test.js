@@ -94,6 +94,22 @@ test('a visual proof run adds 10 minutes to the budget', () => {
   assert.match(edit(), /Time warning/)
 })
 
+test('reports the time spent in visual proof and device commands apart from tests', () => {
+  start()
+  bash('adb shell screencap -p > /tmp/a.png', { duration_ms: 3 * MIN })
+  bash('node "$CLAUDE_PLUGIN_ROOT/skills/work-issue/scripts/proof.js" flow run guest-sign-up', { duration_ms: 2 * MIN })
+  bash('xcrun simctl io booted screenshot a.png', { duration_ms: 1 * MIN })
+  bash('echo adbx', { duration_ms: 9 * MIN })
+  now += 35 * MIN
+  assert.match(edit(), /Time warning: 35 min spent, 0 of them in test, lint or build commands and 6 in visual proof commands/)
+})
+
+test('leaves proof time out of the facts when there was none', () => {
+  start()
+  now += 21 * MIN
+  assert.doesNotMatch(edit(), /visual proof/)
+})
+
 test('excludes time waiting for the user', () => {
   start()
   send('Stop', { background_tasks: [] })

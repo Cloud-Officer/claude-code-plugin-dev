@@ -11,8 +11,8 @@ const { data, finalize, validIssue, validRepo, buildAnalysePrompt } = loadHelper
 
 const { buildImplementPrompt } = loadHelpers(
   workflowScript('work-issue'),
-  ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'buildImplementPrompt'],
-  { defaultBranch: 'master' },
+  ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'fence', 'buildImplementPrompt'],
+  { defaultBranch: 'master', testRules: '', proofBuild: '' },
 )
 
 const jira = { ref: 'PROJ-1', tracker: 'jira', title: 'Crash on save', assignee: 'Alice' }

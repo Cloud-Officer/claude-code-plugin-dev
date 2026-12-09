@@ -218,7 +218,7 @@ A 🔴 row can only be fixed when the user names it by number; an issue that is 
    }
    ```
 
-   The tracker is per issue, so a repo can mix Jira and GitHub issues. `hint` is passed to the fixing agent as data, a starting point it must verify, not a spec. Each workflow returns in the background; wait for all of them.
+   Add `maxLanes`, `testRules` and `proofBuild` when `work-issue`'s P1 prepares them for that repo (Gradle and Xcode). The tracker is per issue, so a repo can mix Jira and GitHub issues. `hint` is passed to the fixing agent as data, a starting point it must verify, not a spec. Each workflow returns in the background; wait for all of them.
 
    **Cap the total load.** Every fixing agent runs a full build and test suite, and the repo workflows run at the same time, so 27 uncapped agents (15 Gradle, 9 xcodebuild, 3 PHPUnit) drove a 16-core Mac to a load of 64 and froze the desktop. The budget for **all** repos together is half the CPU cores, at least 1:
 
