@@ -81,7 +81,7 @@ test('work-issue, its workflow and create-pr agree on where the change record li
 test('the change record headings match in the skill and the implement prompt, with bracketed placeholders', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'skills', 'work-issue', 'SKILL.md'), 'utf8')
   const prompt = buildImplementPrompt({ ref: '42', tracker: 'github' })
-  const labels = ['## Design', '- **Chosen:** [', '- **Decided by:** [', '- **AI calls:** [', '## Impact', '- **Interfaces / API / message format:** [', '- **Database / migration:** [', '- **SOUP (dependencies):** [', '- **Risk controls / safety:** [', '- **PII / ePHI / privacy / security:** [', '## Tests', '- **Planned:** [', '- **Done:** [', '## Docs', '- **Updated:** [', '## Differences from plan']
+  const labels = ['## Design', '- **Chosen:** [', '- **Decided by:** [', '- **AI calls:** [', '## Impact', '- **Interfaces / API / message format:** [', '- **Database / migration:** [', '- **SOUP (dependencies):** [', '- **Risk controls / safety:** [', '- **PII / ePHI / privacy / security:** [', '## Tests', '- **Planned:** [', '- **Done:** [', '## Docs', '- **Updated:** [', '## Visual proof', '## Differences from plan', 'Write it for a human reviewer']
   for (const label of labels) {
     assert.ok(doc.includes(label), 'SKILL.md lacks ' + label)
     assert.ok(prompt.includes(label), 'implement prompt lacks ' + label)
@@ -95,7 +95,8 @@ test('a combined PR fills each template line per issue instead of pointing to ap
   const workIssue = read('skills', 'work-issue', 'SKILL.md')
   assert.doesNotMatch(createPr, /See the change record of each issue below/)
   assert.ok(createPr.includes('**issue branches**'))
-  assert.ok(createPr.includes('#123: AI (obvious). #124: Jane Doe.'))
+  assert.ok(createPr.includes('    - **#124:** Jane Doe'))
+  assert.doesNotMatch(createPr, /#123: AI \(obvious\)\. #124/)
   assert.ok(workIssue.includes('pass `create-pr` the **issue branches** argument'))
   assert.doesNotMatch(workIssue, /change record as the body addendum/)
 })

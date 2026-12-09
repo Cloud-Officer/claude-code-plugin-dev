@@ -485,7 +485,7 @@ function proofLine({ backend, device, plans, sha, head, link }) {
   const short = String(sha).slice(0, 7)
   const where = [backend && backend + ' backend', device, plans && 'plan: ' + plans].filter(Boolean).join(' · ')
   const stale = !String(head).startsWith(String(sha)) && !String(sha).startsWith(String(head))
-  const line = '**Visual proof** (' + where + ', commit `' + short + '`): ' + (link ? '[screens on the issue](' + link + ')' : 'on the issue')
+  const line = where + ', commit `' + short + '`: ' + (link ? '[screens on the issue](' + link + ')' : 'on the issue')
   return stale ? line + ' — **out of date**: captured at `' + short + '`, the branch is now at `' + String(head).slice(0, 7) + '`' : line
 }
 

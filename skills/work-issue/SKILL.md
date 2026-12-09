@@ -191,7 +191,7 @@ In both cases the `create-pr` skill handles pushing, opening the PR, and watchin
 
 ### P5 — Visual proof for the batch
 
-Agents do not capture screens: simulators and emulators are too heavy to run one per agent. Once every PR of the batch is open, run step 8c for each successful result whose `proof_targets` is not empty, one issue at a time, with that issue's branch checked out. Use its `proof_targets` (the acceptance criteria and screens the agent listed) as the shot list, then post it as step 11 describes, in a follow-up comment under the QA checklist already on the issue, and update that PR's **Visual proof** line. A failed proof is reported in that issue's PR body and never holds back the others.
+Agents do not capture screens: simulators and emulators are too heavy to run one per agent. Once every PR of the batch is open, run step 8c for each successful result whose `proof_targets` is not empty, one issue at a time, with that issue's branch checked out. Use its `proof_targets` (the acceptance criteria and screens the agent listed) as the shot list, then post it as step 11 describes, in a follow-up comment under the QA checklist already on the issue, and replace that PR's `## Visual proof` section with the `proof.js line` output. A failed proof is reported in that issue's PR body and never holds back the others.
 
 ---
 
@@ -445,12 +445,28 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
    - **Planned:** [list, or none]
    - **Updated:** [filled in step 8b]
 
+   ## Visual proof
+
+   [filled in step 8c]
+
    ## Differences from plan
 
    none
    ```
 
    Every [bracketed] text is a placeholder: replace each one, never leave one in the file.
+
+   **Write it for a human reviewer.** The record becomes the PR body as written, so make it readable from the start:
+
+   - One idea per bullet, at most two lines. Anything longer becomes sub-bullets indented under the label; the label's own line then holds a one-sentence summary or nothing.
+   - **Chosen:** one sentence, then one sub-bullet per part of the change. Count or group long lists of names ("19 vendor sync jobs") instead of spelling them out.
+   - **Considered:** one sub-bullet per approach: `**<name>:** <pro>; <con>; lost because <reason>`.
+   - **AI calls:** at most five, only the calls a reviewer might want to reverse. Leave out what the diff already shows (method names, a deleted dead method, where the tests live).
+   - **Tests Done:** the result line first (`N runs, 0 failures`), then coverage, then the cases as sub-bullets grouped by file. When every planned test was written, start with `All planned, plus:` and list only the extra cases; never repeat Planned.
+   - **Docs Updated:** only files this branch changes, or `none needed because: <reason>`. Docs checked and left alone go on their own line, `- **Checked, no change:** README.md, CLAUDE.md`, never under Updated: the CI `pr-body` check fails a file listed as updated that the PR does not change.
+   - **Differences from plan:** only how the change differs from the design. Leave out the local environment (a build needed to run tests, coverage thresholds, tool trouble) and the process (challenger, worktrees, routine merge conflicts).
+   - Say each fact once: the PR Summary lists the files, Design gives the reasons, Tests and Docs do not repeat them.
+   - Put every identifier, path, state and command in backticks.
 
 7. **Implement the changes** (all types)
    - Build the design in the change record (step 6d), for every type
@@ -503,11 +519,11 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
    Reviewers and testers otherwise run every frontend PR in a simulator against a test backend themselves: RC, beta or a local dev server, whichever the repository names in `PROOF_BACKEND`. Production is never used. This step does it once and attaches the screens to the issue, so they can look instead of running the app.
 
-   **When it runs.** Only when both hold: the diff touches UI code (views, screens, components, styles, layouts, strings), and `"${CLAUDE_PLUGIN_ROOT}/skills/work-issue/scripts/proof.js" config` prints `"enabled": true`. It reads the repository's `PROOF_*` variables, which direnv loads from its `.envrc`. Otherwise skip it and put one line in the PR body: `Visual proof: skipped (<backend-only change | proof not configured: <missing> | refused: <refused>>)`. `config` refuses a backend labelled production, and a URL on a host listed in `PROOF_FORBIDDEN_HOSTS`.
+   **When it runs.** Only when both hold: the diff touches UI code (views, screens, components, styles, layouts, strings), and `"${CLAUDE_PLUGIN_ROOT}/skills/work-issue/scripts/proof.js" config` prints `"enabled": true`. It reads the repository's `PROOF_*` variables, which direnv loads from its `.envrc`. Otherwise skip it and write the change record's **Visual proof** section: `Skipped: <backend-only change | proof not configured: <missing> | refused: <refused>>.` `config` refuses a backend labelled production, and a URL on a host listed in `PROOF_FORBIDDEN_HOSTS`.
 
    **Profiles.** A repository that builds several apps (for example two iOS schemes) lists them in `PROOF_PROFILES`. Each profile overrides any variable with a `_<PROFILE>` suffix (`PROOF_IOS_SCHEME_ETNA_MS`, `PROOF_ACCOUNTS_CLINIC`); variables without the suffix are shared. `config` then reports each profile. Capture for the profile(s) whose app the diff changes, every profile when the change is in shared code. Pass `--profile <name>` to every later `proof.js` command.
 
-   **Never a gate.** A failed proof (the simulator will not boot, the backend is down, no login email arrives in 2 minutes, 1Password is locked, a screen cannot be reached) never blocks the PR. Stop the proof, write `Visual proof: none (<reason>)` in the PR body, and carry on. Tests (step 8) stay the only hard gate. The work budget gives a run that uses `proof.js` 10 more minutes.
+   **Never a gate.** A failed proof (the simulator will not boot, the backend is down, no login email arrives in 2 minutes, 1Password is locked, a screen cannot be reached) never blocks the PR. Stop the proof, write `None: <reason>.` in the change record's **Visual proof** section, and carry on. Tests (step 8) stay the only hard gate. The work budget gives a run that uses `proof.js` 10 more minutes.
 
    1. **Plan the shots from the issue, not the diff.** One screenshot per acceptance criterion, on the screen where a user would check it, plus one error or empty state when the issue mentions one. Choose the account(s) from `PROOF_ACCOUNTS` (`proof.js config` lists them as `plans`). The keys are plans or roles: the paid plan for a paid-only feature, every plan for a paywall, upsell or plan-limit change, the role a screen is for (an admin page, a clinician screen), and the free or least-privileged account otherwise. For a Bug, capture the same screens on `origin/$DEFAULT_BRANCH` first, as the "before".
    2. **Build and launch against the test backend**, on the fixed device so screenshots compare from run to run. Use the platform of the repository you are in (an Xcode project is iOS, a Gradle build is Android, anything else with `PROOF_WEB_URL` is web). A workspace `.envrc` often sets the variables for several sibling apps at once:
@@ -516,7 +532,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
       - **Web:** run `PROOF_WEB_START` in the background with a `timeout -k` when it is set and wait until `PROOF_WEB_URL` answers. With a `password` or `password+totp` login, do not sign in with the browser tools: step 4 signs in and captures in one `proof.js capture-web` run. With an email login, open `PROOF_WEB_URL` with the Chrome DevTools (`new_page`, `navigate_page`) or Playwright browser tools.
    3. **Log in** the way `PROOF_LOGIN` says (`config` reports it as `login`).
 
-      **`password` or `password+totp`:** on the web, `proof.js capture-web` (step 4) reads the password and the code itself, so neither passes through the browser tools or this conversation. On iOS and Android, get the email with `proof.js account <account>`, and the password with `proof.js secret <account> password`, which prints `{"value": "<password>"}`: type the `value` field, never the whole output. It reads the `op://` reference in `PROOF_PASSWORD_<ACCOUNT>` through 1Password. 1Password is asked once per Claude Code session: the first `secret` call starts a broker that reads every `PROOF_PASSWORD_*` and `PROOF_TOTP_*` reference in one `op inject`, keeps them in memory until the session ends, and answers every later call, so never work around it with your own `op read`. A refused or timed-out prompt is not asked again in the same session: write `Visual proof: none (1Password not unlocked)` and carry on; only the user may ask for a new prompt with `proof.js broker stop`. On iOS add `--into ios-pasteboard`: the password goes into the simulator's pasteboard without passing through this conversation, and you paste it into the field. For `password+totp`, fetch the 6-digit code with `proof.js secret <account> otp` right before typing it: it is computed from the stored seed, needs no new prompt, and is valid for 30 seconds. Never repeat a password or code in any output.
+      **`password` or `password+totp`:** on the web, `proof.js capture-web` (step 4) reads the password and the code itself, so neither passes through the browser tools or this conversation. On iOS and Android, get the email with `proof.js account <account>`, and the password with `proof.js secret <account> password`, which prints `{"value": "<password>"}`: type the `value` field, never the whole output. It reads the `op://` reference in `PROOF_PASSWORD_<ACCOUNT>` through 1Password. 1Password is asked once per Claude Code session: the first `secret` call starts a broker that reads every `PROOF_PASSWORD_*` and `PROOF_TOTP_*` reference in one `op inject`, keeps them in memory until the session ends, and answers every later call, so never work around it with your own `op read`. A refused or timed-out prompt is not asked again in the same session: write `None: 1Password not unlocked.` in the **Visual proof** section and carry on; only the user may ask for a new prompt with `proof.js broker stop`. On iOS add `--into ios-pasteboard`: the password goes into the simulator's pasteboard without passing through this conversation, and you paste it into the field. For `password+totp`, fetch the 6-digit code with `proof.js secret <account> otp` right before typing it: it is computed from the stored seed, needs no new prompt, and is valid for 30 seconds. Never repeat a password or code in any output.
 
       **`email`, `email-code` or `email-link`** (passwordless; `email`, the default, means the email can hold either). For each account:
       1. Take the account's lock first, so parallel runs never read each other's codes: `proof.js lock acquire --plan <plan>`.
@@ -546,7 +562,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
     **PR body — change record:** `create-pr` finds the change record (step 6d) by branch name and copies it into the PR template. Before invoking it, check the record is complete: Tests **Done** and Docs **Updated** filled, **AI calls** holding every choice you made alone, and **Differences from plan** saying `none` or what changed after step 6 and why. No bracketed placeholder may remain. The record replaces the separate Documentation line.
 
-    **PR body — Visual proof:** one line from step 8c. When screens were captured, add the line after step 11 has posted them, built with `proof.js line --backend <label> --device <device> --plans <plans> --sha <captured SHA> --head <branch HEAD SHA> --link <QA comment URL>`. It marks the proof **out of date** when commits were added after the capture. Otherwise use the skipped or none line from step 8c.
+    **PR body — Visual proof:** the template's `## Visual proof` section, copied from the change record. When screens were captured, write `Pending: screens are posted on the issue after the PR opens.` there, then replace it after step 11 has posted them with the output of `proof.js line --backend <label> --device <device> --plans <plans> --sha <captured SHA> --head <branch HEAD SHA> --link <QA comment URL>`. It marks the proof **out of date** when commits were added after the capture. Otherwise the section holds the `Skipped:` or `None:` text from step 8c.
 
     **Precondition — comment sweep (step 7):** run `git add -N . && git diff -U0 "origin/$DEFAULT_BRANCH" -- . | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` over the branch (`git add -N` brings new untracked files into the diff, and diffing against `origin/$DEFAULT_BRANCH` keeps work committed earlier in scope) and delete every added comment that fails the `code-standards` one-line test. Rationale that is worth keeping goes into the PR body below, not back into the source.
 
@@ -643,7 +659,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
     - **Jira:** `proof.js publish-jira --key <KEY> <files>...` uploads them as native attachments through the Jira REST attachments API (`JIRA_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` from the repository's `.envrc`). Jira shows them, the MP4 included, in the ticket's attachments. Reference each one in the comment by its file name, and link the `url` it returns.
     - **GitHub:** there is no upload API for issues or PRs, so `proof.js publish-github --issue <n> --sha <captured SHA> <files>...` commits them to the orphan `pr-proof` branch under `issue-<n>/<sha>/` without touching the working tree. The commit is signed when `commit.gpgsign` is on, and the script pushes only that branch. Embed each returned `url` as `![<plan> — <criterion>](<url>)`. The URL is pinned to the commit, so a later proof never changes this one. Only people with access to the repository can see it.
 
-    Then edit the PR body's **Visual proof** line (step 9) to link to this comment.
+    Then edit the PR body's `## Visual proof` section (step 9) to link to this comment.
 
     ### Where the checks come from
 
