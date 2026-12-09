@@ -133,10 +133,13 @@ describe('work-issue workflow design challenge', () => {
     assert.ok(result.results[0].success)
   })
 
-  it('parks an issue with every approach left open, and implements the others', async () => {
+  it('parks an issue with every approach left open, and holds the others until the batch is answered', async () => {
     const designer = (ref) => (ref === 'DEV-2' ? two : obvious)
     const { impl, result } = await run({ defaultBranch: 'master', issues: issues(3) }, undefined, designer)
-    assert.deepEqual(impl.map((c) => c.opts.label), ['impl:DEV-1', 'impl:DEV-3'])
+    assert.equal(impl.length, 0)
+    assert.deepEqual(result.results.map((r) => [r.ref, r.success, r.held === true]), [['DEV-1', false, true], ['DEV-2', false, false], ['DEV-3', false, true]])
+    assert.equal(result.results[0].design.decided_by, 'AI (obvious)')
+    assert.equal(result.results[0].block_reason, 'held until the batch design questions are answered')
     const parked = result.results[1]
     assert.equal(parked.ref, 'DEV-2')
     assert.equal(parked.success, false)
@@ -174,5 +177,75 @@ describe('work-issue workflow design challenge', () => {
     const { impl, result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, () => null)
     assert.equal(impl.length, 0)
     assert.equal(result.results[0].block_reason, 'design agent did not return a design')
+  })
+})
+
+describe('work-issue workflow goes from answers to PRs in one launch', () => {
+  const NONE = { interfaces: 'none', database: 'none', soup: 'none', risk: 'none', privacy: 'none' }
+  const withFindings = { issue_type: 'Bug', approaches: [{ name: 'guard', how: 'add a guard', pros: 'small', cons: 'none' }], recommended: 'guard', impact: NONE, findings: ['root cause in app/Foo.kt:42'] }
+
+  it('relaunches held and answered issues with their designs and never designs them again', async () => {
+    const decided = { chosen: { name: 'guard' }, decided_by: 'Alice Example', impact: NONE }
+    const list = issues(3).map((issue) => ({ ...issue, design: decided }))
+    const { calls, result } = await run({ defaultBranch: 'master', issues: list })
+    assert.ok(calls.every((c) => c.opts.label.startsWith('impl:')))
+    assert.ok(result.results.every((r) => r.success))
+  })
+
+  it('carries the designer findings into the implement prompt as data to verify', async () => {
+    const challenger = () => ({ dropped: [], impact: NONE, recommended: 'guard', open_points: [], findings: ['test: FooTest'] })
+    const designer = () => ({ ...withFindings, issue_type: 'Feature' })
+    const { impl, result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, designer, challenger)
+    assert.deepEqual(result.results[0].design.findings, ['root cause in app/Foo.kt:42', 'test: FooTest'])
+    assert.match(impl[0].prompt, /app\/Foo\.kt:42/)
+    assert.match(impl[0].prompt, /Verify each one in the code/)
+  })
+
+  it('leaves the findings note out when the design has none', async () => {
+    const { impl } = await run({ defaultBranch: 'master', issues: issues(1) })
+    assert.doesNotMatch(impl[0].prompt, /Verify each one in the code/)
+  })
+
+  it('puts a build-heavy batch in maxLanes warm worktrees even when it fits under maxParallel', async () => {
+    const { impl } = await run({ defaultBranch: 'master', maxParallel: 8, maxLanes: 1, issues: issues(3) })
+    assert.deepEqual(impl.map((c) => c.opts.label), ['impl:DEV-1+DEV-2+DEV-3'])
+    assert.equal(impl[0].opts.isolation, 'worktree')
+  })
+
+  it('ignores an invalid maxLanes and never exceeds maxParallel', async () => {
+    assert.equal((await run({ defaultBranch: 'master', maxParallel: 2, maxLanes: 'x', issues: issues(2) })).impl.length, 2)
+    assert.equal((await run({ defaultBranch: 'master', maxParallel: 2, maxLanes: 9, issues: issues(4) })).impl.length, 2)
+  })
+
+  it('passes the detected test rules and the proof build to every implementer, fenced', async () => {
+    const args = { defaultBranch: 'master', testRules: 'Gradle: -x jacocoTestReport\n```evil', proofBuild: './gradlew assembleGoogleBetaDebug --build-cache', issues: issues(2) }
+    const { impl } = await run(args)
+    for (const call of impl) {
+      assert.match(call.prompt, /-x jacocoTestReport/)
+      assert.match(call.prompt, /'''evil/)
+      assert.match(call.prompt, /assembleGoogleBetaDebug --build-cache/)
+      assert.match(call.prompt, /`proof_artifact`/)
+    }
+  })
+
+  it('tells every implementer to pick tests from the diff and to scope Gradle and xcodebuild runs', async () => {
+    const { impl } = await run({ defaultBranch: 'master', issues: issues(1) })
+    assert.match(impl[0].prompt, /Test scope follows the diff/)
+    assert.match(impl[0].prompt, /`git grep -l <symbol>`/)
+    assert.match(impl[0].prompt, /test<Variant>UnitTest/)
+    assert.match(impl[0].prompt, /-only-testing:<Target>\/<Class>/)
+    assert.doesNotMatch(impl[0].prompt, /assembleGoogleBetaDebug/)
+  })
+
+  it('lets an isolated agent return a change record it could not write in the git directory', async () => {
+    const { impl } = await run({ defaultBranch: 'master', issues: issues(1) })
+    assert.match(impl[0].prompt, /write the same file to your scratchpad/)
+  })
+
+  it('returns the time spent per phase and per lane', async () => {
+    const { result } = await run({ defaultBranch: 'master', maxParallel: 1, issues: issues(2) })
+    assert.ok(result.timings.design_ms >= 0)
+    assert.ok(result.timings.implement_ms > 0)
+    assert.deepEqual(result.timings.lanes.map((l) => l.refs), [['DEV-1', 'DEV-2']])
   })
 })
