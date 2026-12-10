@@ -159,6 +159,27 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
   }
 })
 
+test('a run launched from a script file still fills the pane', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+
+    return { value: { isPlaced: true } }
+  })
+  on('agent.spawn', () => ({ model: 'opus', agentId: 'agent-1' }))
+  on('tool.call', () => ({ result: { status: 'async_launched', taskId: 't1', runId: 'wf_1', workflowName: 'work-issue-parallel' } }))
+
+  await $.tool.call({ tool: 'Workflow', scriptPath: '/tmp/work-issue.workflow.js' })
+  await $.agent.spawn(spawnInput(1, 'impl:12'))
+
+  expect(opened).toEqual(['co-dev-runs'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /work-issue-parallel/ }))?.text).toBe('work-issue-parallel · 0/1 done')
+  await ui.unmount()
+})
+
 test('the runs command answers in text when no pane can be placed', async ($, on) => {
   repo(on, null)
   mock.env(on, {})

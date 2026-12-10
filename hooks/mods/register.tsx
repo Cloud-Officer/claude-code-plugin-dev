@@ -44,11 +44,13 @@ async function noteStep($: EngineInterface, agentId: string, tool: string, input
 }
 
 async function noteResult($: EngineInterface, name: string | null, agentId: string | undefined, haystack: string, result: unknown, text: string | undefined) {
-  const runId = (result as { runId?: unknown } | undefined)?.runId
+  const launched = result as { runId?: unknown; workflowName?: unknown } | undefined
+  const runId = launched?.runId
+  const runName = name ?? (typeof launched?.workflowName === 'string' && launched.workflowName ? launched.workflowName : null)
 
-  if (name !== null && typeof runId === 'string') {
-    await update($, runs, list => startRun(list, { runId, name }))
-    if (isWatched(name)) void openPane($)
+  if (runName !== null && typeof runId === 'string') {
+    await update($, runs, list => startRun(list, { runId, name: runName }))
+    if (isWatched(runName)) void openPane($)
   }
 
   for (const url of prUrls(text)) {
