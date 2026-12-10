@@ -184,6 +184,7 @@ jobs:
         node scripts/check-workflow-syntax.js
         node scripts/check-repo-consistency.js
         node --test 'tests/*.test.js'
+        npx -y @anthropic-ai/claude-code@latest plugin test .
   pr_body:
     name: PR Body Check
     permissions:

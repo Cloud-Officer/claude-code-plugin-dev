@@ -1209,7 +1209,7 @@ node scripts/check-repo-consistency.js
 npm test
 ```
 
-The mods have two more checks. `claude plugin validate .` reads the hooks module the way Claude Code loads it, and `claude plugin test .` runs `hooks/mods/*.test.tsx` against Claude Code's own test kit. `tsc -p .` type-checks the module once Claude Code has written its API declarations to `.claude-plugin/types/` (an interactive `claude --plugin-dir .` session writes them; the folder is not committed).
+`npm test` and CI also run the mod tests, `hooks/mods/*.test.tsx`, against Claude Code's own test kit with `npx -y @anthropic-ai/claude-code@latest plugin test .` (unpinned, so it tests the current Claude Code release; it needs network access but no login). Two more checks run by hand: `claude plugin validate .` reads the hooks module the way Claude Code loads it, and `tsc -p .` type-checks the module once Claude Code has written its API declarations to `.claude-plugin/types/` (an interactive `claude --plugin-dir .` session writes them; the folder is not committed).
 
 ## Contributing
 
