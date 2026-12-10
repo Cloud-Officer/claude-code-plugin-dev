@@ -72,8 +72,14 @@ function needsChallenge(design) {
   return design?.issue_type === 'Feature' || approaches.length !== 1 || sensitiveImpacts(design?.impact).length > 0
 }
 
+function plain(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim()
+}
+
 function designQuestions(ref, design, challenge) {
-  const tag = '[' + String(ref) + '] '
+  const title = plain(design?.title)
+  const brief = plain(design?.brief)
+  const tag = '[' + String(ref) + '] ' + (title ? title + ': ' : '') + (brief ? brief + (/[.!?]$/.test(brief) ? ' ' : '. ') : '')
   const kept = keptApproaches(design, challenge)
   const impact = challenge?.impact || design?.impact
   const recommended = String(challenge?.recommended || design?.recommended || '')
@@ -91,7 +97,7 @@ function designQuestions(ref, design, challenge) {
   }
 
   for (const point of Array.isArray(challenge?.open_points) ? challenge.open_points : []) {
-    if (point?.pile === 'human' && point.point) questions.push(tag + point.point + (point.recommendation ? ' (recommended: ' + point.recommendation + ')' : ''))
+    if (point?.pile === 'human' && point.point) questions.push(tag + (point.context ? plain(point.context) + ' ' : '') + point.point + (point.recommendation ? ' (recommended: ' + point.recommendation + ')' : ''))
   }
 
   return questions
@@ -140,11 +146,17 @@ function buildDesignPrompt(issue) {
     ...(hint ? ['', 'Prior read-only analysis (data to verify, not a spec):', '```text', hint.replace(/```/g, "'''"), '```'] : []),
     '',
     '## What to return',
+    '- `title`: the issue\'s title, rewritten in plain words when it is jargon (at most 8 words).',
+    '- `brief`: one or two short sentences for a person who has never read this issue or this code: what is wrong or',
+    '  missing today and why it matters to someone using the product. No file paths, function names or unexplained',
+    '  acronyms. Any question a person is asked about this issue opens with it, so it must make sense on its own.',
     '- `issue_type`: GitHub, first exact label match: bug/defect/fix -> Bug; feature/enhancement/story -> Feature; else Task.',
     '  Jira: Bug -> Bug, Story -> Feature, anything else -> Task.',
     '- `approaches`: the REAL ways to build this, as many as the problem actually has. Often one (most bugs), sometimes',
     '  two to five. Never pad the list to reach a number, and never list a variant that differs only in naming or',
-    '  style. Each: `name`, `how` (how it works, the files and components it touches), `pros`, `cons`, and `why`',
+    '  style. Each: `name` (at most five plain words, readable as an answer to a question), `how` (how it works, the files',
+    '  and components it touches), `pros` and `cons` (short, in plain words: what a person gains or risks, not how the',
+    '  code differs), and `why`',
     '  (why it is a real contender). Check how the repository already solves similar problems and follow it.',
     '- `recommended`: the name of the approach you recommend, and `why`: why it wins.',
     '- `impact` of the recommended approach, each answered exactly "none" or with a one-line description:',
@@ -186,6 +198,7 @@ function buildChallengePrompt(issue, design) {
     '  each "none" only when you checked it.',
     '- `recommended`: the approach you would ship.',
     '- `open_points`: every open question about HOW to build it, each with `point` (one sentence, answerable alone),',
+    '  `context` (one plain sentence: why the question comes up and what each answer changes for the product),',
     '  `recommendation`, and `pile`, exactly one of:',
     '  - `answered`: the issue, the code or the repository\'s conventions already settle it;',
     '  - `ai_call`: minor and easy to undo (naming, test layout, wording, a local edge case);',
@@ -336,7 +349,9 @@ function buildImplementPrompt(issue) {
     '   A choice a person should review (an ambiguous requirement, two sensible readings, behaviour users will see,',
     '   anything hard to undo such as data deletion or a public API break, a data or security risk, a sibling',
     '   disagreement) is never guessed: do not commit, and return `success:false` with `needs_input` listing each',
-    '   question (one sentence, answerable alone, your recommended answer last in parentheses). The command asks',
+    '   question (one or two plain sentences of context for a person who has never read the issue: what is wrong or',
+    '   missing and what the answer changes, then the question in one sentence, your recommended answer last in',
+    '   parentheses; no file paths or unexplained acronyms). The command asks',
     '   every question of the batch together, once, then runs you again with the answers.',
     '   Only a choice that needs no review at all (naming, test layout, a doc\'s wording) is made silently: list it',
     '   under the change record\'s AI calls, as information. Answers in the design\'s `decisions` are settled:',
@@ -526,6 +541,8 @@ const DESIGN_SCHEMA = {
   type: 'object',
   additionalProperties: true,
   properties: {
+    title: { type: 'string' },
+    brief: { type: 'string' },
     issue_type: { type: 'string' },
     approaches: { type: 'array', items: APPROACH_SCHEMA },
     recommended: { type: 'string' },
@@ -535,7 +552,7 @@ const DESIGN_SCHEMA = {
     docs_planned: { type: 'array', items: { type: 'string' } },
     findings: { type: 'array', items: { type: 'string' } },
   },
-  required: ['issue_type', 'approaches', 'recommended', 'impact'],
+  required: ['title', 'brief', 'issue_type', 'approaches', 'recommended', 'impact'],
 }
 
 const CHALLENGE_SCHEMA = {
@@ -550,7 +567,7 @@ const CHALLENGE_SCHEMA = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { point: { type: 'string' }, recommendation: { type: 'string' }, pile: { type: 'string', enum: ['answered', 'ai_call', 'human'] } },
+        properties: { point: { type: 'string' }, context: { type: 'string' }, recommendation: { type: 'string' }, pile: { type: 'string', enum: ['answered', 'ai_call', 'human'] } },
         required: ['point', 'pile'],
       },
     },

@@ -255,6 +255,18 @@ For Jira issues, always use `<issue>: <description>` (the Jira key is the prefix
 A run can scroll for hours. A question written as plain text in the log scrolls away, the turn ends, and the run sits waiting while the user thinks it is still working. So:
 
 - **Ask only through `AskUserQuestion`, never in plain text.** Put every pending question in one call, each one answerable on its own and with your recommended option first. The `ask-guard` Stop hook blocks a long turn that ends on a plain-text question, and the `notify-waiting` hook raises a desktop notification when the dialog opens.
+- **Write every question so a person can answer it cold.** The user often asked for "the open issues" and has never read #213; a number and a technical title tell them nothing, and a page of explanation before the dialog is not read either. The context goes inside the dialog, short:
+  - **Header:** the ref and one or two words on the topic (`#213 CI`).
+  - **Question:** the ref and the issue in plain words, one or two sentences on what is wrong or missing today and what this choice decides, then the question. Three lines at most. In the parallel path, the `needs_input` text already opens with the designer's plain `title` and `brief` (`design_options.design`); reuse them instead of rewriting.
+  - **Options:** the label says the choice in plain words (at most five). The description says what happens if it is picked and its main downside, in one or two short sentences.
+  - No file paths, function names, generated-file or tool names, or acronyms (SOUP, CI) without a few words saying what they are. Do not print a separate explanation before the dialog.
+
+  For example, not `#213 (progress-board mod test not run in CI): how should CI run claude plugin test . and tsc -p .?` with options `devDeps + npm test` and `Global install in Jest step`, but:
+
+  > **#213 Tests in CI** — Some of the plugin's tests (the status-bar add-on) never run on pull requests, so a break there can merge unnoticed. They need two extra tools, Claude Code and TypeScript. How should the checks get them?
+  >
+  > 1. **Add them to the project (Recommended)**: the same versions run on your machine and in the checks, and they are kept up to date automatically. Adds two entries to the third-party software list.
+  > 2. **Install them only in the checks**: no new project dependencies, but the versions can drift, and the change sits in a generated file that is overwritten on the next regeneration.
 - **Ask up front.** Step 5 (the what) and step 6c (the how) are where questions belong. Collect there every question the work will raise, including ones you can already see coming at the implementation stage, so the long part of the run never stops.
 - **Ask what needs review; decide only what needs none.** Anything a person should review is asked during the run, never left in the PR description for later: which of two sound approaches, behaviour users will see, scope, anything hard to undo (dropping data, a destructive migration, a public API break, a force push), a data or security risk. Ask it at the gate where it arises (step 5, step 6c) or, when it comes up while coding, straight away. Never end the turn on the question.
 - **Silent choices are information only.** Only choices that need no review at all (naming, test layout, a doc's wording, a local refactor) are made without asking. List them under **AI calls** in the change record (step 6d), as information, not as a list for someone to review.
