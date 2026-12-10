@@ -442,7 +442,8 @@ control; the keyword scan around it is a model obligation.
   agent lists the real approaches, and a `Plan` challenger agent tests them unless `needsChallenge` finds a Bug or Task
   with one approach and every impact line `none`. `designQuestions` turns what is left open (more than one approach, an
   impact line that is not exactly `none` or is missing, a point the challenger put in the `human` pile) into
-  `needs_input`; such an issue is parked with its `design_options`. When any issue is parked, nothing is implemented:
+  `needs_input`, each opening with the designer's plain `title` and `brief` (and the point's `context`) so a person
+  who never read the issue can answer it; such an issue is parked with its `design_options`. When any issue is parked, nothing is implemented:
   every other issue returns `held` with its decided design, so the command asks the batch once and implements it in one
   launch. Otherwise `chosenDesign` (with the designer's and challenger's `findings`: files, `path:line`, root cause,
   test command) is passed to the implementer, which verifies the findings instead of exploring again and writes the
