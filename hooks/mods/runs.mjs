@@ -2,7 +2,6 @@ export const WATCHED = ['work-issue-parallel', 'sprint-quick-wins-analyse', 'cod
 const MAX_RUNS = 5
 const STEP_LENGTH = 60
 const OUTCOME_LENGTH = 80
-const MIN = 60 * 1000
 const BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c)\s+(?:issue-(\d+)|([A-Z][A-Z0-9]{1,9}-\d+))\b/
 const PHASES = [
   [/\bgit\s+commit\b/, 'committing'],
@@ -70,21 +69,21 @@ function update(runs, runId, change) {
   return runs.map(run => (run.runId === runId ? change(run) : run))
 }
 
-function ensureRun(runs, runId, at) {
+function ensureRun(runs, runId) {
   if (runs.some(run => run.runId === runId)) return runs
 
-  return [...runs, { runId, name: null, startedAt: at, agents: [] }].slice(-MAX_RUNS)
+  return [...runs, { runId, name: null, agents: [] }].slice(-MAX_RUNS)
 }
 
-export function startRun(runs, { runId, name, at }) {
-  return update(ensureRun(runs, runId, at), runId, run => ({ ...run, name: name ?? run.name }))
+export function startRun(runs, { runId, name }) {
+  return update(ensureRun(runs, runId), runId, run => ({ ...run, name: name ?? run.name }))
 }
 
-export function addAgent(runs, { runId, agentId, label, at }) {
-  return update(ensureRun(runs, runId, at), runId, run => (
+export function addAgent(runs, { runId, agentId, label }) {
+  return update(ensureRun(runs, runId), runId, run => (
     run.agents.some(agent => agent.id === agentId)
       ? run
-      : { ...run, agents: [...run.agents, { id: agentId, label, ref: refsOf(label)[0] ?? null, refs: refsOf(label), step: 'starting', phase: 'starting', status: 'running', pr: null, startedAt: at, endedAt: null, edits: 0, tests: 0, outcome: null }] }
+      : { ...run, agents: [...run.agents, { id: agentId, label, ref: refsOf(label)[0] ?? null, refs: refsOf(label), step: 'starting', phase: 'starting', status: 'running', pr: null, edits: 0, tests: 0, outcome: null }] }
   ))
 }
 
@@ -168,12 +167,12 @@ export function outcomeOf(text) {
     : { ok: false, text: clip('blocked: ' + (report.block_reason || 'no reason given')) }
 }
 
-export function finishAgent(runs, agentId, status, { at = null, text } = {}) {
+export function finishAgent(runs, agentId, status, { text } = {}) {
   const outcome = outcomeOf(text)
   const ended = { completed: 'done', failed: 'failed', stopped: 'stopped' }[status] ?? 'done'
   const end = ended === 'done' && outcome?.ok === false ? 'failed' : ended
 
-  return updateAgent(runs, agentId, agent => ({ ...agent, status: end, step: end, phase: end, endedAt: agent.endedAt ?? at, outcome: outcome?.text ?? agent.outcome ?? null }))
+  return updateAgent(runs, agentId, agent => ({ ...agent, status: end, step: end, phase: end, outcome: outcome?.text ?? agent.outcome ?? null }))
 }
 
 export function agentName(agent) {
@@ -188,10 +187,9 @@ export function agentName(agent) {
   return agent.ref ?? agent.label
 }
 
-export function agentSummary(agent, now) {
+export function agentSummary(agent) {
   const parts = []
 
-  if (typeof agent.startedAt === 'number') parts.push(Math.max(0, Math.round(((agent.endedAt ?? now) - agent.startedAt) / MIN)) + ' min')
   if (agent.status === 'running') {
     const counts = [agent.edits ? agent.edits + (agent.edits === 1 ? ' edit' : ' edits') : '', agent.tests ? agent.tests + (agent.tests === 1 ? ' test run' : ' test runs') : ''].filter(Boolean)
     parts.push((agent.phase ?? 'working') + (counts.length ? ' (' + counts.join(', ') + ')' : ''))
@@ -237,13 +235,13 @@ export function tally(run) {
   return done + '/' + run.agents.length + ' done'
 }
 
-export function runsText(runs, now = Date.now()) {
+export function runsText(runs) {
   const shown = visible(runs)
 
   if (shown.length === 0) return 'No parallel work-issue, sprint-quick-wins or code-review-deep run in this session yet.'
 
   return shown.map(run => [
     run.name + ' (' + tally(run) + ')',
-    ...run.agents.map(agent => '  ' + [agentName(agent), agentSummary(agent, now), agent.status === 'running' ? (agent.step === agent.phase ? null : agent.step) : agent.outcome ?? agent.step, ...(agent.prs ?? [agent.pr])].filter(Boolean).join(' — ')),
+    ...run.agents.map(agent => '  ' + [agentName(agent), agentSummary(agent), agent.status === 'running' ? (agent.step === agent.phase ? null : agent.step) : agent.outcome ?? agent.step, ...(agent.prs ?? [agent.pr])].filter(Boolean).join(' — ')),
   ].join('\n')).join('\n\n')
 }

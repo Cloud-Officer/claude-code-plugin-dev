@@ -1,7 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { sessionFiles, stateDir, statusText } from './budget.mjs'
 import { githubRepo, jiraBase, linkify, prUrls, refUrl } from './links.mjs'
 import { findReport, headline } from './report.mjs'
 import { addAgent, agentName, agentSummary, attachPr, finishAgent, hasAgent, isWatched, noteCall, runsText, startRun, tally, visible, workflowName } from './runs.mjs'
@@ -9,7 +8,6 @@ import type { Run } from './state'
 
 const PANE = 'co-dev-runs'
 const CARD_MIN_COLUMNS = 60
-const TICK_MS = 10 * 1000
 const MARK = { running: '…', done: '✓', failed: '✗', stopped: '■' } as const
 
 const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { shape: 'runs-2' })
@@ -17,8 +15,6 @@ const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { sha
 type LinkContext = { repo: string | null; jira: string | null }
 
 let context: Promise<LinkContext> | null = null
-let isTicking = false
-let shownStatus: string | undefined
 
 async function quietly(work: () => Promise<unknown>) {
   try {
@@ -33,41 +29,6 @@ function linkContext($: EngineInterface): Promise<LinkContext> {
     .then(([repo, jira]) => ({ repo: githubRepo(repo?.remote), jira: jiraBase(jira) }))
 
   return context
-}
-
-async function refreshStatus($: EngineInterface) {
-  const dir = stateDir({ XDG_CACHE_HOME: await $.env.get('XDG_CACHE_HOME'), HOME: await $.env.get('HOME') })
-  let text: string | undefined
-
-  if (dir !== null) {
-    const names = await $.fs.list(dir).then(entries => entries.map(entry => entry.name), () => [] as string[])
-    const files = sessionFiles(await $.session.id(), names)
-
-    if (files.main !== null) {
-      const raw = await Promise.all([files.main, ...files.agents].map((name: string) => $.fs.read(dir + '/' + name).then(body => body, () => null)))
-      const [main, ...agents] = raw.map(body => {
-        try {
-          return body === null ? null : JSON.parse(body) as unknown
-        } catch {
-          return null
-        }
-      })
-      text = statusText(main, agents, await $.clock.now())
-    }
-  }
-
-  if (text !== shownStatus) {
-    shownStatus = text
-    $.ui.status(text)
-  }
-}
-
-function startClock($: EngineInterface) {
-  if (isTicking) return
-
-  isTicking = true
-  $.clock.every(TICK_MS, () => void quietly(() => refreshStatus($)))
-  void quietly(() => refreshStatus($))
 }
 
 async function openPane($: EngineInterface) {
@@ -86,8 +47,7 @@ async function noteResult($: EngineInterface, name: string | null, agentId: stri
   const runId = (result as { runId?: unknown } | undefined)?.runId
 
   if (name !== null && typeof runId === 'string') {
-    const at = await $.clock.now()
-    await update($, runs, list => startRun(list, { runId, name, at }))
+    await update($, runs, list => startRun(list, { runId, name }))
     if (isWatched(name)) void openPane($)
   }
 
@@ -97,27 +57,19 @@ async function noteResult($: EngineInterface, name: string | null, agentId: stri
 }
 
 async function noteAgent($: EngineInterface, runId: string, agentId: string, label: string) {
-  const at = await $.clock.now()
-  await update($, runs, list => addAgent(list, { runId, agentId, label, at }))
+  await update($, runs, list => addAgent(list, { runId, agentId, label }))
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'co-dev-runs', description: 'Show the agents of the parallel work-issue, sprint-quick-wins and code-review-deep runs' })
-    startClock($)
-
-    return next(e)
-  })
-
-  on('turn.start', ($, e, next) => {
-    startClock($)
 
     return next(e)
   })
 
   on('command.run', { command: 'co-dev-runs' }, async $ => {
     const isPlaced = await openPane($)
-    const text = runsText(await read($, runs), await $.clock.now())
+    const text = runsText(await read($, runs))
 
     return { text: isPlaced ? 'Parallel runs pane opened.\n\n' + text : text }
   })
@@ -146,10 +98,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('agent.report', async ($, e, next) => {
-    await quietly(async () => {
-      const at = await $.clock.now()
-      await update($, runs, list => finishAgent(list, e.agentId, e.status, { at, text: e.text }))
-    })
+    await quietly(() => update($, runs, list => finishAgent(list, e.agentId, e.status, { text: e.text })))
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -178,7 +127,6 @@ export const register: Register = on => {
     const shown: Run[] = visible(await read($, runs))
     const ctx = await linkContext($)
     const width = Math.max(20, e.props.bodyColumns)
-    const now = await $.clock.now()
 
     if (shown.length === 0) return <Text dimColor>No parallel run yet. It fills in when work-issue, sprint-quick-wins or code-review-deep starts its agents.</Text>
 
@@ -190,7 +138,7 @@ export const register: Register = on => {
             {run.agents.map(agent => {
               const issue = agent.ref === null ? null : refUrl(agent.ref, ctx)
               const name = agentName(agent)
-              const summary = agentSummary(agent, now)
+              const summary = agentSummary(agent)
               const detail = agent.status === 'running' ? (agent.step === agent.phase ? null : agent.step) : agent.outcome ?? null
               const prs = agent.prs ?? (agent.pr === null ? [] : [agent.pr])
 

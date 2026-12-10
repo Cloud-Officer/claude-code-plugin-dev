@@ -30,7 +30,6 @@ const requestedLanes = Number.parseInt(input.maxLanes, 10)
 const maxLanes = Number.isFinite(requestedLanes) && requestedLanes > 0 ? Math.min(requestedLanes, maxParallel) : maxParallel
 const testRules = typeof input.testRules === 'string' ? input.testRules.trim() : ''
 const proofBuild = typeof input.proofBuild === 'string' ? input.proofBuild.trim() : ''
-const now = () => (typeof Date === 'function' ? Date.now() : 0)
 
 if (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(defaultBranch)) {
   log('rejected defaultBranch: ' + JSON.stringify(defaultBranch))
@@ -407,9 +406,8 @@ function buildImplementPrompt(issue) {
     '     rc=124 or rc=137 means the limit killed it: never state a cause you did not check.',
     '   - Never run the full suite when the repository has CI tests. Run the linters once, and again only after a fix.',
     '     Where a linter takes paths, pass only the files this issue changed instead of linting the whole project.',
-    '   - When a hook reports the time budget warning or no progress: no more full suites or repeat lint runs.',
-    '     When it reports the budget reached: if the targeted tests pass, commit and return, listing under the',
-    '     change record\'s Differences from plan what you did not run; if not, return `success:false` with `block_reason`. The tests gate is never waived.',
+    '   - When a hook reports no progress: no more full suites or repeat lint runs. If the same command keeps failing,',
+    '     change approach or return `success:false` with `block_reason`. The tests gate is never waived.',
     '   - No-test exception is narrow and must be stated: pure copy/i18n, static assets, formatting-only,',
     '     config/docs, generated files. "Hard to test" is NOT an exception — if you cannot test it, set',
     '     `success:false` and explain in `block_reason` rather than shipping untested code.',
@@ -652,11 +650,9 @@ async function designIssue(issue) {
 
 phase('Design')
 
-const designStart = now()
 const designBlocks = await boundedMap(valid, maxParallel, designIssue)
 const parked = valid.map((issue, i) => (designBlocks[i] ? [issue, designBlocks[i]] : null)).filter(Boolean)
 const designed = valid.filter((issue, i) => !designBlocks[i])
-const timings = { design_ms: now() - designStart, implement_ms: 0, lanes: [] }
 
 function ordered(pairs) {
   return pairs.sort((a, b) => issues.indexOf(a[0]) - issues.indexOf(b[0])).map(pair => pair[1]).filter(Boolean)
@@ -665,7 +661,7 @@ function ordered(pairs) {
 if (parked.some(([, block]) => Array.isArray(block.needs_input) && block.needs_input.length)) {
   const held = designed.map(issue => [issue, { ...missing(issue, 'held until the batch design questions are answered'), held: true, design: issue.design }])
   log('Design needs answers for ' + parked.length + ' issue(s): nothing is implemented until every question of the batch is answered; relaunch with each issue\'s design')
-  return { defaultBranch, repoRoot, timings, results: ordered([...rejected, ...parked, ...held]) }
+  return { defaultBranch, repoRoot, results: ordered([...rejected, ...parked, ...held]) }
 }
 
 phase('Implement')
@@ -679,13 +675,6 @@ function missing(issue, reason) {
 // Caller-validated identity fields always win — an agent return never overwrites them.
 function own(issue, r) {
   return { ...r, ref: issue.ref, tracker: issue.tracker, branch: branchName(issue), design: issue.design }
-}
-
-async function runLane(lane) {
-  const started = now()
-  const pairs = await implementLane(lane)
-  timings.lanes.push({ refs: lane.map(issue => String(issue.ref)), ms: now() - started })
-  return pairs
 }
 
 async function implementLane(lane) {
@@ -708,13 +697,11 @@ async function implementLane(lane) {
 // Refs are quoted because they reach the log before any agent sees them.
 log('Implementing ' + designed.length + ' issues in ' + lanes.length + ' worktrees, at most ' + Math.min(maxParallel, maxLanes) + ' at a time: ' + lanes.map(lane => lane.map(i => JSON.stringify(String(i.ref))).join('+')).join(', '))
 
-const implementStart = now()
-const laneResults = (await boundedMap(lanes, maxParallel, runLane)).flat()
-timings.implement_ms = now() - implementStart
+const laneResults = (await boundedMap(lanes, maxParallel, implementLane)).flat()
 const clean = ordered([...rejected, ...parked, ...laneResults])
 const ok = clean.filter(r => r.success)
 const failed = clean.filter(r => !r.success)
 const waiting = failed.filter(r => Array.isArray(r.needs_input) && r.needs_input.length)
 log('Implemented ' + ok.length + '/' + issues.length + ' successfully' + (failed.length ? ' · ' + failed.length + ' need attention: ' + failed.map(f => JSON.stringify(String(f.ref))).join(', ') : '') + (waiting.length ? ' · ' + waiting.length + ' waiting for answers' : ''))
 
-return { defaultBranch, repoRoot, timings, results: clean }
+return { defaultBranch, repoRoot, results: clean }

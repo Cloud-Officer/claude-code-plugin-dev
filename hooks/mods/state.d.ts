@@ -7,8 +7,6 @@ export type RunAgent = {
   pr: string | null
   refs?: string[]
   phase?: string
-  startedAt?: number
-  endedAt?: number | null
   edits?: number
   tests?: number
   outcome?: string | null
@@ -18,7 +16,6 @@ export type RunAgent = {
 export type Run = {
   runId: string
   name: string | null
-  startedAt: number
   agents: RunAgent[]
 }
 

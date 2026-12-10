@@ -36,7 +36,7 @@ for (const issue of [{ tracker: 'github', ref: '42' }, { tracker: 'jira', ref: '
     })
   }
 
-  test('implement prompt bounds every run and says what to do at the time budget (' + issue.tracker + ')', () => {
+  test('implement prompt bounds every run and says what to do when a run makes no progress (' + issue.tracker + ')', () => {
     const prompt = squash(buildImplementPrompt(issue))
     assert.ok(prompt.includes('timeout -k 10 300 <command> > "$LOG" 2>&1'))
     assert.ok(prompt.includes('Never run the full suite when the repository has CI tests'))
