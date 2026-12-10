@@ -159,6 +159,16 @@ describe('work-issue workflow design challenge', () => {
     ])
   })
 
+  it('opens every question with the issue in plain words and the point\'s context', async () => {
+    const designer = () => ({ ...obvious, title: 'Old orders vanish', brief: 'Orders older than a year disappear from the list', impact: { ...NONE, database: 'adds a column' } })
+    const challenger = () => ({ dropped: [], impact: { ...NONE, database: 'adds a column' }, recommended: 'guard', open_points: [{ point: 'Backfill old rows?', context: 'Rows saved before the fix have no date.', pile: 'human', recommendation: 'yes' }] })
+    const { result } = await run({ defaultBranch: 'master', issues: issues(1) }, undefined, designer, challenger)
+    assert.deepEqual(result.results[0].needs_input, [
+      '[DEV-1] Old orders vanish: Orders older than a year disappear from the list. Confirm "guard", which affects Database / migration: adds a column (recommended: confirm)',
+      '[DEV-1] Old orders vanish: Orders older than a year disappear from the list. Rows saved before the fix have no date. Backfill old rows? (recommended: yes)',
+    ])
+  })
+
   it('treats a missing impact line as sensitive', async () => {
     const designer = () => ({ ...obvious, impact: { interfaces: 'none' } })
     const challenger = () => ({ dropped: [], impact: { interfaces: 'none' }, recommended: 'guard', open_points: [] })
