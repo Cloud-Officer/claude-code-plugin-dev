@@ -15,7 +15,7 @@ Four optional caller-supplied values, for skills (such as `work-issue`) and scri
 - **title** — used verbatim as both the commit message and the PR title in Step 2, in place of the generated ones (still subject to the 80-character limit; a longer value is truncated at 80 and the truncation noted in the printed block).
 - **body addendum** — one or more lines (for example a `Fixes #123` closing keyword) appended to the end of the generated PR body, before the Step 2 block is printed.
 - **issue branches** — for a combined PR, the issue ref and branch of each issue it carries (`#123=issue-123, #124=issue-124`). Step 1.6 then reads one change record per branch instead of the current branch's. Each branch must match `^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$` and each ref `^(?:#\d+|[A-Z][A-Z0-9]*-\d+)$`; a pair that does not is rejected, never sanitised.
-- **caller watches CI** — the invoker states `caller watches CI`; Step 6 is skipped (no CI watch, poll or triage, no background task) and the run goes straight from Step 5 to Step 7, because the caller monitors CI itself once this skill returns. Step 5 also leaves out the `open` line, so an unattended caller opens no browser tab.
+- **caller watches CI** — the invoker states `caller watches CI`; Step 6 is skipped (no CI watch, poll or triage, no background task) and the run goes straight from Step 5 to Step 7, because the caller monitors CI itself once this skill returns.
 
 When no arguments are passed, Step 2 generates everything from the diff and the template as described below.
 
@@ -156,10 +156,10 @@ PR_URL=$(gh pr create --base "$DEFAULT_BRANCH" --head "$CURRENT_BRANCH" --title 
 PR_BODY_EOF
 )
 echo "$PR_URL"
-open -g "$PR_URL" 2>/dev/null || true   # macOS only, never fatal; -g keeps focus on the current window
+open -g "$PR_URL" 2>/dev/null || true   # macOS only, never fatal; -g opens the tab without taking focus
 ```
 
-Leave out the `open -g` line when the caller passed the caller-watches-CI argument.
+Always run the `open -g` line, whatever arguments the caller passed, and keep `-g` so the browser never steals focus from the window the user is working in.
 
 The body arrives on stdin through `--body-file -` and a quoted heredoc, never as a double-quoted `--body` argument: Step 2 authorises the body to be any valid markdown, backticks and quotes included, and inside a double-quoted argument a backtick executes and a `"` truncates. The quoted delimiter suppresses all expansion, so the body needs no escaping — this is the same answer `create-issue` uses for the identical sink, without its temp file. If the body or title itself contains a line reading exactly its heredoc delimiter, pick a different delimiter for that run. The title travels the same channel: it is captured into `PR_TITLE` through a quoted heredoc and passed as `"$PR_TITLE"` — a variable's value is not re-scanned for expansion inside double quotes, so the title needs no escaping either.
 
