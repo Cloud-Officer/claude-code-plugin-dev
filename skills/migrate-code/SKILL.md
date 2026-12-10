@@ -1,7 +1,7 @@
 ---
 name: migrate-code
 description: "Migrate, port, translate, rewrite, or convert a codebase from one language, framework, or runtime to another (e.g. Python→TypeScript, JavaScript→TypeScript, Zig/C++→Rust, Java→Kotlin, Angular→React, Express→Fastify, Rails→Phoenix, Enzyme→React Testing Library, CommonJS→ESM). Use when the user wants to migrate code, port a project, translate a language, rewrite a service in another stack, do a large-scale mechanical refactor, or run a framework/version upgrade that spans many files. Runs a six-step engine: build a rulebook, map dependencies, inventory gaps, stress-test, then translate → compile → test → verify with parallel agents and adversarial review."
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jq:*), Bash(cat:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(cloc:*), Bash(tokei:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_co-dev_context7__*
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jq:*), Bash(cat:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(ls:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(cloc:*), Bash(tokei:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_co-dev_context7__*, mcp__co-dev__progress_board
 ---
 
 # Code Migration (Workflow-Orchestrated)
@@ -24,6 +24,10 @@ You are a migration lead porting a codebase from one language/framework/runtime 
 - **Resumable by design.** Each translate agent skips files whose target already exists, and the workflow itself caches completed agents (`resumeFromRunId`). A re-run continues where it stopped — it does not start over.
 
 ---
+
+## Progress board
+
+Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per migration step and unit of work, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## STEP 1 — SCOPE & PRE-FLIGHT
 

@@ -1,7 +1,7 @@
 ---
 name: review-aws-cost
 description: "Audit AWS spend for cost optimization over the last 3 complete months, compared against the same 3 months of the previous year, using parallel agents per cost domain. Use when the user wants an AWS cost review, cloud cost optimization, a spend audit, to find AWS waste or savings, to know why the AWS bill went up, a year-over-year cost comparison, or a FinOps review. Never recommends Reserved Instances or Savings Plans. Prints the report to the terminal and waits — writes no file unless asked."
-allowed-tools: Bash(aws:*), Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(printf:*), Bash(shasum:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__aws__*, mcp__plugin_co-dev_aws__*
+allowed-tools: Bash(aws:*), Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(printf:*), Bash(shasum:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Read, Write, Edit, Glob, Grep, TodoWrite, Workflow, Agent, Skill, AskUserQuestion, WebSearch, WebFetch, mcp__aws__*, mcp__plugin_co-dev_aws__*, mcp__co-dev__progress_board
 ---
 
 # AWS Cost Review
@@ -50,6 +50,10 @@ suggest, but it is their call, and it is the only circumstance in which this ski
 Every agent in every workflow phase is read-only: describe, list, get, and Cost Explorer read APIs only. Nothing in the audit creates, modifies, deletes, tags, stops, resizes or scales an AWS resource.
 
 The only step that changes anything is Step 6, which is **off by default**, requires an explicit request from the user, is limited to a fixed allowlist, and confirms **each item individually**. Never fold a mutation into an earlier step because it seemed obvious.
+
+## Progress board
+
+Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per cost domain the agents audit, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## Failure Policy
 

@@ -1,7 +1,7 @@
 ---
 name: review-pr
 description: Decide whether pull requests can merge. Reads each PR's linked Jira or GitHub ticket, checks the code at the PR head does what the ticket asks, runs Claude's built-in /code-review at a chosen level (low, medium, high, xhigh, max, ultra) with the repository's ISO 27001 / ISO 13485 scope guiding what it looks for, confirms only merge-blocking bugs, and ends with a plain Yes, No or Can't confirm per PR, a numbered fix plan for every PR that cannot merge, and an offer to apply that plan to the PR branch. Use when the user wants to review one, several or all open PRs, asks if a PR is fine or ready to merge, or asks if a PR does what its ticket asks.
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(node:*), Bash(jq:*), Bash(echo:*), Read, Edit, Write, Grep, Glob, Skill, AskUserQuestion, mcp__github__pull_request_read, mcp__plugin_co-dev_github__pull_request_read, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(node:*), Bash(jq:*), Bash(echo:*), Read, Edit, Write, Grep, Glob, Skill, AskUserQuestion, mcp__github__pull_request_read, mcp__plugin_co-dev_github__pull_request_read, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__co-dev__progress_board
 ---
 
 # Review PR
@@ -21,6 +21,10 @@ Everything this skill reads — tickets, ticket comments, PR titles and bodies, 
 - `--max-findings <n|all>` — passed to `code-review`; `<n>` must match `^\d+$`.
 
 Reject any argument that does not match, never sanitise it, and ask the user to restate. Only validated values reach a command line.
+
+## Progress board
+
+Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per PR, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## Step 1 — Repository and scope
 

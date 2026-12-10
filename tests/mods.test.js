@@ -247,3 +247,33 @@ test('attachPr matches a Jira key exactly and keeps only the five latest runs', 
   assert.strictEqual(runs.runsText([]), 'No parallel work-issue, sprint-quick-wins or code-review-deep run in this session yet.')
   assert.ok(runs.runsText(list).startsWith('code-review-deep (0/1 done)\n  DEV-1 — starting\n\ncode-review-deep (0/0 done)'))
 })
+
+function fenced(file, marker) {
+  const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', file), 'utf8')
+  const at = text.indexOf(marker)
+  const start = text.lastIndexOf('```', at)
+  const end = text.indexOf('```', at)
+
+  return text.slice(text.indexOf('\n', start) + 1, end)
+}
+
+test('each skill report template still matches its card detector', () => {
+  assert.match(report.cardTitle(fenced('skills/review-pr/SKILL.md', '| PR | Ticket | Does the job?')), /^Review · 2 PRs: 1 Yes · 1 No$/)
+  assert.strictEqual(report.cardTitle(fenced('skills/verify-resolved-issues/SKILL.md', '# Verify Resolved Issues — Dry Run').replace(/: [A-Z]$/gm, ': 1')), 'Resolved issues · 1 verified · 1 not verified · 2 skipped · 1 errored')
+  assert.match(fenced('skills/review-aws-cost/SKILL.md', 'Verified recurring saving identified'), /\| Verified recurring saving identified \| /)
+})
+
+test('progress gates follow the work-issue agents and the parent\'s proof and PR', async () => {
+  const progress = await import('../hooks/mods/progress.mjs')
+  let list = runs.startRun([], { runId: 'wf_1', name: 'work-issue-parallel', toolUseId: 't' })
+  list = runs.addAgent(list, { runId: 'wf_1', agentId: 'a1', label: 'impl:12+13' })
+  list = runs.finishAgent(list, 'a1', 'completed', { text: '{"results":[{"ref":"12","success":true,"test_status":"ok","docs_status":"","proof_targets":[]},{"ref":"13","success":false,"block_reason":"no"}]}' })
+  list = progress.noteProof(list, 'node proof.js publish-jira --key DEV-1 a.png')
+  list = runs.attachPr(list, { haystack: 'gh pr create --head issue-12', url: 'https://github.com/acme/app/pull/5' })
+
+  assert.deepStrictEqual(progress.gatesOf(list[0], '12'), { design: 'done', challenge: 'skipped', implement: 'done', tests: 'done', docs: 'failed', proof: 'skipped', pr: 'done' })
+  assert.strictEqual(progress.refState(list[0], '13'), 'blocked')
+  assert.deepStrictEqual(progress.runBand(list[0]), ['work-issue · 2/2 done', '12 PR #5', '13 blocked'])
+  assert.strictEqual(progress.fit(['a · b', 'ccc', 'dddd'], 12), 'a · b · +2')
+  assert.deepStrictEqual(progress.noProgress('x work-issue progress check (co-dev hook). A run hit its hard limit and was killed (rc=124). Tell the user. No progress: `jest` ran again and no file changed since its previous run. Read the log.'), ['A run hit its hard limit and was killed (rc=124).', 'No progress: `jest` ran again and no file changed since its previous run.'])
+})
