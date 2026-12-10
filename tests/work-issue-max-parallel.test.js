@@ -241,11 +241,4 @@ describe('work-issue workflow goes from answers to PRs in one launch', () => {
     const { impl } = await run({ defaultBranch: 'master', issues: issues(1) })
     assert.match(impl[0].prompt, /write the same file to your scratchpad/)
   })
-
-  it('returns the time spent per phase and per lane', async () => {
-    const { result } = await run({ defaultBranch: 'master', maxParallel: 1, issues: issues(2) })
-    assert.ok(result.timings.design_ms >= 0)
-    assert.ok(result.timings.implement_ms > 0)
-    assert.deepEqual(result.timings.lanes.map((l) => l.refs), [['DEV-1', 'DEV-2']])
-  })
 })

@@ -74,7 +74,7 @@ install works across multiple accounts and tenants.
 * Google Play Store review management and analytics
 * Google Workspace integration (Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, Contacts, Chat) via optional [`workspace-mcp`](#google-workspace-mcp-optional) setup
 * Long runs that never wait unseen: a [hook](#ask-guard-hook) stops a long turn from ending on a plain-text question, and a [desktop notification](#waiting-notification-hook) fires whenever Claude waits for you
-* Interface [mods](#mods): clickable ticket links, a live pane for parallel runs, the `work-issue` time budget on the status line, and severity reports drawn as cards
+* Interface [mods](#mods): clickable ticket links, a live pane for parallel runs and severity reports drawn as cards
 
 ## Installation
 
@@ -1128,15 +1128,7 @@ The denial gives the form to use, which saves the output to a file. The limit is
 
 ### Work budget hook
 
-`hooks/work-budget.js` (needs `node`) times each `work-issue` run and tells Claude when the time spent does not match the work:
-
-| Change size | Warning | Stop |
-| --- | --- | --- |
-| Small (up to 5 edits) | 20 min | 40 min |
-| Medium (6 to 20) | 25 min | 45 min |
-| Large (over 20) | 40 min | 60 min |
-
-Gradle, Xcode and Swift projects get 1.5 times as long, and a run that captures a [visual proof](#visual-proof-of-frontend-changes) gets 10 more minutes. Time waiting for you is not counted, and opening the pull request ends the clock. Each agent of a batch has its own clock, which stops when the agent finishes and restarts at each new issue when one agent works several issues in one worktree; opening the batch's pull requests ends the batch. It also reports a run repeated with no file change, the same command failing three times in a row, verification that takes over three times as long as the rest of the work, and a run killed at its limit. At the stop, Claude opens the pull request if the targeted tests pass, or reports what blocks it. The hook only adds messages and never blocks a command. State is kept in `~/.cache/co-dev/work-budget/` and removed when the session ends. `CO_DEV_WORK_BUDGET=off` disables it.
+`hooks/work-budget.js` (needs `node`) watches each `work-issue` run and tells Claude when it stops making progress: a test, lint or build run repeated with no file change, the same command failing three times in a row, and a run killed at its limit. Opening the pull request ends the watch. Each agent of a batch is watched on its own, starting over at each new issue when one agent works several issues in one worktree; opening the batch's pull requests ends the batch. The hook only adds messages and never blocks a command. State is kept in `~/.cache/co-dev/work-budget/` and removed when the session ends. `CO_DEV_WORK_BUDGET=off` disables it.
 
 ### Design challenge and change record
 
@@ -1198,8 +1190,7 @@ A `Stop` hook (`hooks/ask-guard.js`, needs `node`) catches the question that scr
 `hooks/hooks.json` also names a Claude Code hooks module, `hooks/mods/register.tsx`, which changes only what the interface draws. It never changes what a skill computes, what the model reads or whether a tool call runs:
 
 * **Ticket links.** In Claude's replies, `#123` and `owner/repo#123` (same GitHub owner as the session's `origin` remote) link to the GitHub issue, Jira keys such as `DEV-1234` link to `$JIRA_URL/browse/DEV-1234`, and bare GitHub pull request and issue URLs are shortened to `owner/repo#123`. Nothing is linked to any other host: without a `github.com` remote or an `https` `JIRA_URL` the references stay plain text. Code spans, code blocks, existing links and look-alikes such as `ISO-27001`, `UTF-8` or `SHA-256` are left alone.
-* **Parallel runs pane.** When `work-issue` (several issues), `sprint-quick-wins` or `code-review-deep` starts its workflow, a `Parallel runs` pane opens (unasked only on a terminal of 144 columns or more) with each agent's issue (the current one of `3 of 5` when one agent works several), how long it has run, what it is doing (`testing`, `linting`, `editing`…) with its edit and test-run counts, its latest step, and once it ends its outcome (the PR title, `blocked: <reason>`, or `2 ready, 1 blocked`) and every pull request opened for it. `/co-dev-runs` opens the pane, and prints the same list as text when no pane can be placed.
-* **Work budget status line.** While a `work-issue` run is timed by the [work budget hook](#work-budget-hook), the status line under the prompt shows the time spent against the budget, for example `work-issue: 12 / 40 min (small change, 3 edits)`, or for a batch `work-issue batch: 2 running, 1 done, slowest 12 / 40 min (small change, 3 edits)` and, once every agent has ended, `work-issue batch: 3 done, longest 6 min`. A finished agent's clock stops at its end, and an agent silent for 30 minutes counts as ended. It reads the hook's own state, so the hook's messages to Claude stay the source of truth.
+* **Parallel runs pane.** When `work-issue` (several issues), `sprint-quick-wins` or `code-review-deep` starts its workflow, a `Parallel runs` pane opens (unasked only on a terminal of 144 columns or more) with each agent's issue (the current one of `3 of 5` when one agent works several), what it is doing (`testing`, `linting`, `editing`…) with its edit and test-run counts, its latest step, and once it ends its outcome (the PR title, `blocked: <reason>`, or `2 ready, 1 blocked`) and every pull request opened for it. `/co-dev-runs` opens the pane, and prints the same list as text when no pane can be placed.
 * **Report cards.** A reply holding a severity table (the `triage-monitoring` severity summary, the `review-aws-cost` summary) is drawn inside a card headed with the counts, for example `Report · 3 findings: 1 Critical · 2 High`. On a terminal narrower than 60 columns it stays plain text.
 
 Without mods (an older Claude Code, `claude -p`, the SDK, or mods turned off) every skill prints the same text as before, so nothing depends on them.

@@ -3,7 +3,6 @@ import type { On } from 'claude-code'
 
 const PLUGIN = 'co-dev'
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
-const MIN = 60 * 1000
 
 function repo(on: On, remote: string | null) {
   on('session.repo', () => ({ value: { root: '/work/app', remote, internal: false, name: null } }))
@@ -116,7 +115,6 @@ function spawnInput(agentIndex: number, description: string) {
 test('the pane follows each agent of a parallel run from start to PR', async ($, on) => {
   repo(on, 'git@github.com:acme/app.git')
   mock.env(on, {})
-  mock.clock(on, { now: 1000 })
   const opened: string[] = []
   let spawned = 0
   on('ui.open', (_, e) => {
@@ -143,7 +141,7 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /work-issue-parallel/ }))?.text).toBe('work-issue-parallel · 0/2 done')
   expect((await ui.find({ type: 'Text', text: /Bash/ }))?.text).toBe('  Bash: npm test')
-  expect((await ui.find({ type: 'Text', text: /testing/ }))?.text).toBe(' · 0 min · testing (1 test run)')
+  expect((await ui.find({ type: 'Text', text: /testing/ }))?.text).toBe(' · testing (1 test run)')
   expect((await ui.find({ type: 'Link', key: undefined }))?.props).toMatchObject({ href: 'https://github.com/acme/app/issues/12', label: '12' })
   await ui.unmount()
 
@@ -164,49 +162,9 @@ test('the pane follows each agent of a parallel run from start to PR', async ($,
 test('the runs command answers in text when no pane can be placed', async ($, on) => {
   repo(on, null)
   mock.env(on, {})
-  mock.clock(on, { now: 0 })
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'narrow' } }))
 
   const answer = await $.command.run({ command: 'co-dev-runs', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
   expect(answer.text).toBe('No parallel work-issue, sprint-quick-wins or code-review-deep run in this session yet.')
-})
-
-function budgetFiles(on: On, files: Record<string, unknown>) {
-  on('session.id', () => ({ value: 's1' }))
-  on('fs.list', () => ({ value: Object.keys(files).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }))
-  on('fs.read', (_, e) => {
-    const name = String((e as { path?: unknown }).path).split('/').pop() ?? ''
-
-    return { value: JSON.stringify(files[name]) }
-  })
-  on('command.register', () => ({ value: { command: 'co-dev-runs' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-}
-
-test('the status line shows the work-issue clock against its budget', async ($, on) => {
-  mock.env(on, { HOME: '/home/me' })
-  const clock = mock.clock(on, { now: 30 * MIN })
-  const lines: (string | undefined)[] = []
-  on('ui.status', (_, e) => {
-    lines.push((e as { text?: string }).text)
-
-    return { value: undefined }
-  })
-  const files: Record<string, unknown> = { 's1.json': { started: 0, waited: 5 * MIN, idleSince: null, edits: 3, touched: 30 * MIN } }
-  budgetFiles(on, files)
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  expect(lines.at(-1)).toBe('work-issue: 25 / 40 min (small change, 3 edits) · past the 20 min warning')
-
-  files['s1.json'] = { batch: true, touched: 31 * MIN }
-  files['s1.agent-a.json'] = { started: 30 * MIN, waited: 0, edits: 30, touched: 31 * MIN }
-  await clock.advance(10 * 1000)
-  expect(lines.at(-1)).toBe('work-issue batch: 1 running, slowest 0 / 60 min (large change, 30 edits)')
-
-  delete files['s1.json']
-  delete files['s1.agent-a.json']
-  await clock.advance(10 * 1000)
-  expect(lines.at(-1)).toBeUndefined()
 })

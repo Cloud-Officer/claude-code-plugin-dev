@@ -11,23 +11,8 @@ const { runners, parse, stripHeredocs } = require('./run-guard.js')
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 const STATE_TTL_MS = 12 * 60 * 60 * 1000
-const MIN = 60 * 1000
-const BUDGETS = [
-  { name: 'small', maxEdits: 5, warn: 20 * MIN, stop: 40 * MIN },
-  { name: 'medium', maxEdits: 20, warn: 25 * MIN, stop: 45 * MIN },
-  { name: 'large', maxEdits: Infinity, warn: 40 * MIN, stop: 60 * MIN },
-]
-const MOBILE_FACTOR = 1.5
-const PROOF_ALLOWANCE = 10 * MIN
-const PROOF_SCRIPT = /work-issue\/scripts\/proof\.js\b/
-const DEVICE_COMMAND = /(?:^|[\s;&|(])(?:adb|emulator|xcrun\s+simctl)\s/
-const VERIFY_FLOOR_MS = 5 * MIN
-const VERIFY_RATIO = 3
 const MAX_FAILURES = 3
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
-const WAITING_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 const NEW_BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c)\s/
-const MOBILE_FILE = /^(?:gradlew|settings\.gradle(?:\.kts)?|Package\.swift|.*\.xcodeproj|.*\.xcworkspace)$/
 
 function defaults() {
   const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache')
@@ -88,16 +73,8 @@ function clearAgents(input, deps) {
   }
 }
 
-function isMobile(cwd) {
-  try {
-    return fs.readdirSync(cwd).some(name => MOBILE_FILE.test(name))
-  } catch {
-    return false
-  }
-}
-
-function fresh(input, deps) {
-  return { started: deps.now, waited: 0, idleSince: null, edits: 0, verify: 0, proofMs: 0, mobile: isMobile(input.cwd || '.'), runs: {}, told: {} }
+function fresh() {
+  return { runs: {} }
 }
 
 function isWorkIssue(name) {
@@ -113,15 +90,6 @@ function commandDir(command, cwd) {
   return first[0] === 'cd' && first[1] && !/[$~`*]/.test(first[1]) ? path.resolve(cwd || '/', first[1]) : cwd
 }
 
-function changedFiles(dir, untracked, deps) {
-  try {
-    const base = deps.git(dir, ['merge-base', 'HEAD', 'origin/HEAD']).trim()
-    return new Set([...deps.git(dir, ['diff', '--name-only', base]).split('\n').filter(Boolean), ...untracked]).size
-  } catch {
-    return null
-  }
-}
-
 function inspect(dir, deps) {
   try {
     const status = deps.git(dir, ['status', '--porcelain', '-uall'])
@@ -130,21 +98,10 @@ function inspect(dir, deps) {
       const stat = fs.statSync(path.join(top, l.slice(3)), { throwIfNoEntry: false })
       return l + ':' + (stat ? stat.size + ':' + stat.mtimeMs : '')
     })
-    const hash = crypto.createHash('sha256').update([top, deps.git(dir, ['rev-parse', 'HEAD']), deps.git(dir, ['diff', 'HEAD']), status, ...untracked].join('\0')).digest('hex')
-
-    const changed = changedFiles(dir, untracked, deps) ?? status.split('\n').filter(Boolean).length
-    return { hash, changed }
+    return crypto.createHash('sha256').update([top, deps.git(dir, ['rev-parse', 'HEAD']), deps.git(dir, ['diff', 'HEAD']), status, ...untracked].join('\0')).digest('hex')
   } catch {
     return null
   }
-}
-
-function budgetFor(state) {
-  const size = Math.max(state.edits, state.changed ?? 0)
-  const row = BUDGETS.find(b => size <= b.maxEdits)
-  const factor = state.mobile ? MOBILE_FACTOR : 1
-  const extra = state.proof ? PROOF_ALLOWANCE : 0
-  return { name: row.name, warn: row.warn * factor + extra, stop: row.stop * factor + extra }
 }
 
 function outputText(input) {
@@ -159,65 +116,32 @@ function exitCode(input) {
   return input.hook_event_name === 'PostToolUseFailure' ? 1 : 0
 }
 
-function minutes(ms) {
-  return Math.round(ms / MIN)
-}
-
 function recordRun(input, state, deps) {
   const command = input.tool_input?.command
   const found = runners(command).filter(item => !item.git)
   if (!found.length) return []
 
   const messages = []
-  const tree = inspect(commandDir(command, input.cwd), deps)
+  const hash = inspect(commandDir(command, input.cwd), deps)
   const code = exitCode(input)
   const background = input.tool_input?.run_in_background === true
-  state.verify += Number(input.duration_ms) > 0 ? Number(input.duration_ms) : 0
-  if (tree) state.changed = tree.changed
 
-  if (code === 124 || code === 137) messages.push('A run hit its hard time limit and was killed (rc=' + code + '). Tell the user which command and how long it ran. Find out why from the saved log before running anything again, and do not state a cause you have not checked.')
+  if (code === 124 || code === 137) messages.push('A run hit its hard limit and was killed (rc=' + code + '). Tell the user which command it was. Find out why from the saved log before running anything again, and do not state a cause you have not checked.')
 
   for (const key of new Set(found.map(item => item.key))) {
     const last = state.runs[key] ?? { failures: 0 }
     const failures = background ? last.failures : code === 0 ? 0 : last.failures + 1
 
-    if (tree && last.hash === tree.hash && last.repeatTold !== tree.hash) {
+    if (hash && last.hash === hash && last.repeatTold !== hash) {
       messages.push('No progress: `' + key + '` ran again and no file changed since its previous run. Read the saved log instead of running it again.')
-      last.repeatTold = tree.hash
+      last.repeatTold = hash
     }
     if (failures === MAX_FAILURES) messages.push('No progress: `' + key + '` failed ' + MAX_FAILURES + ' times in a row. Stop this approach, tell the user what fails, and either change approach or report it as the blocker.')
 
-    state.runs[key] = { ...last, failures, hash: tree?.hash ?? null }
+    state.runs[key] = { ...last, failures, hash: hash ?? null }
   }
 
   return messages
-}
-
-function checkClock(state, deps) {
-  const elapsed = deps.now - state.started - state.waited
-  const budget = budgetFor(state)
-  const facts = minutes(elapsed) + ' min spent, ' + minutes(state.verify) + ' of them in test, lint or build commands' + (state.proofMs ? ' and ' + minutes(state.proofMs) + ' in visual proof commands' : '') + ', for a ' + budget.name + ' change (' + Math.max(state.edits, state.changed ?? 0) + ' edits)'
-
-  if (elapsed >= budget.stop && !state.told.stop) {
-    state.told.stop = true
-    state.told.warn = true
-    return ['Time budget reached: ' + facts + '. Stop verifying locally. If the targeted tests pass, open the PR now, let CI decide, and list what was not run locally. If they do not pass, stop and report the blocker (`success:false` with `block_reason` in a batch). Never waive the tests gate.']
-  }
-  if (elapsed >= budget.warn && !state.told.warn) {
-    state.told.warn = true
-    return ['Time warning: ' + facts + '; the limit is ' + minutes(budget.stop) + ' min. Tell the user in one line what is slow and why. Run no more full suites or repeat lint runs: use targeted tests and leave the rest to CI.']
-  }
-  if (state.verify > VERIFY_FLOOR_MS && state.verify > VERIFY_RATIO * (elapsed - state.verify) && !state.told.ratio) {
-    state.told.ratio = true
-    return ['No progress: verification is taking most of the time (' + facts + '). Use targeted tests only and leave the full suite to CI.']
-  }
-  return []
-}
-
-function endWait(state, deps) {
-  if (state.idleSince === null) return
-  state.waited += Math.max(0, deps.now - state.idleSince)
-  state.idleSince = null
 }
 
 function opensPr(input) {
@@ -241,7 +165,7 @@ function decide(input, deps = defaults()) {
     (event === 'UserPromptExpansion' && isWorkIssue(input.command_name))
   if (startsHere) {
     if (input.agent_id === undefined || input.agent_id === null) clearAgents(input, deps)
-    save(file, fresh(input, deps), deps)
+    save(file, fresh(), deps)
     return null
   }
 
@@ -259,42 +183,12 @@ function decide(input, deps = defaults()) {
     return null
   }
 
-  if (event === 'SubagentStop') {
-    if (state && !state.batch && typeof state.ended !== 'number') {
-      endWait(state, deps)
-      state.ended = deps.now
-      save(file, state, deps)
-    }
-    return null
-  }
-
   if (!state && input.agent_id !== undefined && input.agent_id !== null) {
     if (!load(statePath({ session_id: input.session_id }, deps), deps)?.batch) return null
-    state = fresh(input, deps)
-    state.started -= Math.max(0, Number(input.duration_ms) || 0)
+    state = fresh()
   }
-  if (!state || state.batch || typeof state.ended === 'number') return null
+  if (!state || state.batch) return null
 
-  if (event === 'Stop') {
-    const running = Array.isArray(input.background_tasks) && input.background_tasks.some(task => task?.status === 'running')
-    if (!running && state.idleSince === null) state.idleSince = deps.now
-    save(file, state, deps)
-    return null
-  }
-
-  if (event === 'PreToolUse') {
-    if (!WAITING_TOOLS.has(input.tool_name)) return null
-    state.idleSince = state.idleSince ?? deps.now
-    save(file, state, deps)
-    return null
-  }
-
-  endWait(state, deps)
-
-  if (event === 'UserPromptSubmit') {
-    save(file, state, deps)
-    return null
-  }
   if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return null
 
   if (event === 'PostToolUse' && opensPr(input)) {
@@ -302,22 +196,19 @@ function decide(input, deps = defaults()) {
     return null
   }
   if (event === 'PostToolUse' && input.agent_id !== undefined && input.agent_id !== null && input.tool_name === 'Bash' && NEW_BRANCH.test(stripHeredocs(String(input.tool_input?.command ?? '')))) {
-    save(file, fresh(input, deps), deps)
+    save(file, fresh(), deps)
     return null
   }
-  if (event === 'PostToolUse' && EDIT_TOOLS.has(input.tool_name)) state.edits++
-  const command = String(input.tool_input?.command ?? '')
-  if (input.tool_name === 'Bash' && PROOF_SCRIPT.test(command)) state.proof = true
-  if (input.tool_name === 'Bash' && (PROOF_SCRIPT.test(command) || DEVICE_COMMAND.test(stripHeredocs(command)))) state.proofMs = (state.proofMs ?? 0) + Math.max(0, Number(input.duration_ms) || 0)
+  if (input.tool_name !== 'Bash') return null
 
-  const messages = [...(input.tool_name === 'Bash' ? recordRun(input, state, deps) : []), ...checkClock(state, deps)]
+  const messages = recordRun(input, state, deps)
   save(file, state, deps)
 
-  return messages.length ? { hookSpecificOutput: { hookEventName: event, additionalContext: 'work-issue time budget (co-dev hook). ' + messages.join(' ') } } : null
+  return messages.length ? { hookSpecificOutput: { hookEventName: event, additionalContext: 'work-issue progress check (co-dev hook). ' + messages.join(' ') } } : null
 }
 
 if (require.main === module) {
   runHook(decide)
 }
 
-module.exports = { decide, budgetFor, exitCode, isWorkIssue }
+module.exports = { decide, exitCode, isWorkIssue }
