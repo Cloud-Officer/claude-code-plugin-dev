@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 const PLUGIN = 'co-dev'
@@ -188,4 +189,192 @@ test('the runs command answers in text when no pane can be placed', async ($, on
   const answer = await $.command.run({ command: 'co-dev-runs', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
   expect(answer.text).toBe('No parallel work-issue, sprint-quick-wins or code-review-deep run in this session yet.')
+})
+
+function band(bodyColumns: number) {
+  return {
+    plugin: PLUGIN,
+    component: 'AbovePrompt',
+    requestId: 'band-' + bodyColumns,
+    props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  } as const
+}
+
+function toolRow(tool: string, tool_use_id: string, input: unknown = {}) {
+  return {
+    plugin: PLUGIN,
+    component: 'ToolUse',
+    requestId: tool_use_id,
+    props: { tool_use_id, tool, input, isRunning: false, isErrored: false, isInterrupted: false },
+  } as const
+}
+
+function watch(on: On) {
+  const toasts: string[] = []
+  const status: (string | undefined)[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  on('ui.status', (_, e) => {
+    status.push(e.text)
+
+    return { value: undefined }
+  })
+
+  return { toasts, status }
+}
+
+const REPORTER = { subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' } } as const
+
+async function issueRun($: Parameters<TestBody>[0], on: On) {
+  let spawned = 0
+  on('ui.open', () => ({ value: { isPlaced: false, reason: 'narrow' } }))
+  on('agent.spawn', () => ({ model: 'opus', agentId: 'agent-' + ++spawned }))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Workflow') return { result: { status: 'async_launched', taskId: 't1', runId: 'wf_1', workflowName: 'work-issue-parallel' } }
+    if (e.tool === 'Bash' && /gh pr create/.test(String((e as { command?: unknown }).command))) return { result: {}, text: 'https://github.com/acme/app/pull/88' }
+
+    return { result: {} }
+  })
+
+  await $.tool.call({ tool: 'Workflow', script: SCRIPT, tool_use_id: 'wf-call' })
+  await $.agent.spawn(spawnInput(1, 'design:12'))
+  await $.agent.spawn(spawnInput(2, 'design:DEV-7'))
+}
+
+test('the band above the prompt follows a run at any width and on mobile', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  await issueRun($, on)
+  await $.agent.report({ ...REPORTER, agentId: 'agent-1', status: 'completed', text: '{"approaches":[]}' })
+  await $.agent.spawn(spawnInput(3, 'impl:12'))
+  await $.tool.call({ tool: 'Bash', command: 'npm test', agentId: 'agent-3' })
+
+  const wide = await $.ui.mount({ ...band(120), surface: 'terminal' })
+  expect((await wide.find({ type: 'Text' }))?.text).toBe('work-issue · 0/2 done · 12 testing · DEV-7 designing')
+  await wide.unmount()
+
+  const narrow = await $.ui.mount({ ...band(40), surface: 'mobile' })
+  expect((await narrow.find({ type: 'Text' }))?.text).toBe('work-issue · 0/2 done · 12 testing · +1')
+  await narrow.unmount()
+})
+
+test('toasts mark a PR, a blocked agent, a waiting question and a no-progress warning', async ($, on) => {
+  repo(on, 'git@github.com:acme/app.git')
+  mock.env(on, {})
+  const { toasts, status } = watch(on)
+  await issueRun($, on)
+  await $.agent.report({ ...REPORTER, agentId: 'agent-2', status: 'completed', text: '{"success":false,"needs_input":["Which approach?"]}' })
+  await $.agent.spawn(spawnInput(3, 'impl:12'))
+  await $.agent.report({ ...REPORTER, agentId: 'agent-3', status: 'completed', text: '{"ref":"12","success":false,"block_reason":"tests fail on main"}' })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --head issue-12 --title "#12: x"' })
+  await $.session.append({ door: 'hook-context', origin: { kind: 'engine' }, uuid: 'u1', message: { type: 'attachment', content: [{ type: 'text', text: 'work-issue progress check (co-dev hook). No progress: `npm test` failed 3 times in a row. Stop this approach.' }] } } as never)
+
+  expect(toasts).toEqual([
+    'co-dev: DEV-7 waits for your answer',
+    'co-dev: 12 blocked: tests fail on main',
+    'co-dev: PR opened https://github.com/acme/app/pull/88',
+    'co-dev: No progress: `npm test` failed 3 times in a row.',
+  ])
+  expect(status.at(-1)).toBe('co-dev: 1 PR opened · 0 blocked · 1 question waiting')
+})
+
+test('the Workflow row gets a gate card that ticks as each issue moves on', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  await issueRun($, on)
+  await $.agent.report({ ...REPORTER, agentId: 'agent-1', status: 'completed', text: '{"approaches":[]}' })
+  await $.agent.spawn(spawnInput(3, 'challenge:12'))
+  await $.agent.report({ ...REPORTER, agentId: 'agent-3', status: 'completed', text: '{"open_points":[]}' })
+  await $.agent.spawn(spawnInput(4, 'impl:12'))
+  await $.agent.report({ ...REPORTER, agentId: 'agent-4', status: 'completed', text: '{"ref":"12","success":true,"test_status":"4 passed","docs_status":"README.md","proof_targets":["home"],"pr_title":"#12: x"}' })
+  await $.tool.call({ tool: 'Bash', command: 'node skills/work-issue/scripts/proof.js publish-github --issue 12 --sha abc a.png' })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --head issue-12 --title "#12: x"' })
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...toolRow('Workflow', 'wf-call'), surface })
+    expect((await ui.find({ type: 'Text', text: /^12 / }))?.text).toBe('12  ✓ Design  ✓ Challenge  ✓ Implement  ✓ Tests  ✓ Docs  ✓ Visual proof  ✓ PR')
+    expect((await ui.find({ type: 'Text', text: /^DEV-7 / }))?.text).toBe('DEV-7  … Design  · Challenge  · Implement  · Tests  · Docs  · Visual proof  · PR')
+    await ui.unmount()
+  }
+})
+
+test('a single-issue todo list gets the same gate card', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const todos: { content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm: string }[] = [
+    { content: 'Get issue details', status: 'completed', activeForm: 'Getting' },
+    { content: 'Design and challenge, change record', status: 'completed', activeForm: 'Designing' },
+    { content: 'Implement the changes', status: 'in_progress', activeForm: 'Implementing the changes' },
+    { content: 'Write and run tests', status: 'pending', activeForm: 'Testing' },
+    { content: 'Update docs', status: 'pending', activeForm: 'Updating docs' },
+    { content: 'Create PR', status: 'pending', activeForm: 'Opening the PR' },
+  ]
+  on('tool.call', () => ({ result: {} }))
+
+  await $.tool.call({ tool: 'TodoWrite', todos, tool_use_id: 'todo-1' })
+
+  const card = await $.ui.mount({ ...toolRow('TodoWrite', 'todo-1', { todos }), surface: 'terminal' })
+  expect((await card.find({ type: 'Text', text: /^work-issue/ }))?.text).toBe('work-issue  ✓ Design  ✓ Challenge  … Implement  · Tests  · Docs  – Visual proof  · PR')
+  await card.unmount()
+
+  const line = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  expect((await line.find({ type: 'Text' }))?.text).toBe('todo · 2/6 done · Implementing the changes')
+  await line.unmount()
+})
+
+test('the progress board tool feeds the band and the status line', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const { toasts, status } = watch(on)
+
+  const set = await $.tool.call({ tool: 'mcp__co-dev__progress_board', action: 'set', title: 'triage-monitoring', groups: [{ items: [{ name: 'web' }, { name: 'api' }, { name: 'ios' }] }] })
+  expect(set.result).toBe('Board updated. It shows above the prompt and in /co-dev-runs.')
+
+  await $.tool.call({ tool: 'mcp__co-dev__progress_board', action: 'update', updates: [{ name: 'web', status: 'done' }, { name: 'api', status: 'blocked' }, { name: 'ios', status: 'question' }] })
+
+  const line = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  expect((await line.find({ type: 'Text' }))?.text).toBe('triage-monitoring · 1/3 done · api blocked · ios question')
+  await line.unmount()
+
+  expect(toasts).toEqual(['co-dev: api blocked', 'co-dev: ios waits for your answer'])
+  expect(status.at(-1)).toBe('co-dev: 0 PRs opened · 1 blocked · 1 question waiting')
+
+  const refused = await $.tool.call({ tool: 'mcp__co-dev__progress_board', action: 'update', updates: [{ name: 'android', status: 'done' }] })
+  expect(JSON.stringify(refused)).toContain('not on the board: android')
+})
+
+test('the batch result counts the issues waiting for design answers', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const { toasts, status } = watch(on)
+  await issueRun($, on)
+  const result = JSON.stringify({ defaultBranch: 'master', repoRoot: '/work/app', results: [{ ref: '12', success: false, needs_input: ['Which approach?'] }, { ref: 'DEV-7', success: false, held: true }] })
+
+  await $.session.append({ door: 'delivery', origin: { kind: 'engine' }, uuid: 'u2', message: { type: 'user', content: [{ type: 'text', text: '<task-notification><result>' + result + '</result></task-notification>' }] } } as never)
+
+  expect(toasts).toContain('co-dev: 1 issue waits for your design answers')
+  expect(status.at(-1)).toBe('co-dev: 0 PRs opened · 0 blocked · 1 question waiting')
+})
+
+const VERDICT = ['| PR | Ticket | Does the job? | Blocking bug? | Merge? |', '| --- | --- | --- | --- | --- |', '| 5855 | DEV-5556 | No | Yes | **No** |', '| 5861 | DEV-5601 | Yes | No | **Yes** |', "| 5862 | DEV-5602 | Yes | No | **Can't confirm** |"].join('\n')
+const AUDIT = ['# Verify Resolved Issues — Dry Run', '', 'Candidates evaluated: 7', '  ✓ Verified (would close): 4', '  ✗ Not verified (would reopen + reassign): 2', '  — Skipped — needs manual tester: 1', '  — Skipped — insufficient signal: 0', '  ⚠ Errored — not audited: 0'].join('\n')
+const COST = ['| Metric | Value |', '| --- | --- |', '| Verified recurring saving identified | $420/mo (~$5,040/yr) |', '', '| Severity | Count | Verified saving |', '| --- | --- | --- |', '| High | 2 | $400/mo |', '| Low | 1 | $20/mo |'].join('\n')
+
+test('review verdicts, resolved-issue audits and cost savings get report cards', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+
+  for (const [text, title] of [
+    [VERDICT, "Review · 3 PRs: 1 Yes · 1 No · 1 Can't confirm"],
+    [AUDIT, 'Resolved issues · 4 verified · 2 not verified · 1 skipped'],
+    [COST, 'Report · 3 findings: 2 High · 1 Low · saving $420/mo (~$5,040/yr)'],
+  ] as const) {
+    const ui = await $.ui.mount({ ...message(text), surface: 'desktop' })
+    expect((await ui.find({ type: 'Text', text: /·/ }))?.text).toBe(title)
+    await ui.unmount()
+  }
 })

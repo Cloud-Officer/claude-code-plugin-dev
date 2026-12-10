@@ -1,7 +1,7 @@
 ---
 name: sprint-quick-wins
 description: "Find the quick wins across the whole team and fix them in parallel. Lists every GitHub org member, matches them to their Jira user, collects their open issues (Jira: active sprint only; GitHub: open and assigned), drops anything someone already started, rates every remaining issue for how easily it can be fixed with parallel read-only agents, shows the ranked list for approval, then fixes the approved ones in parallel with work-issue and opens the PRs after a second approval. Use when the user wants to find easy issues, quick wins, low-hanging fruit, sweep the sprint for easy fixes, auto-fix the team's open issues, batch-fix sprint tickets, or clear simple bugs across every repo of a project."
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(curl:*), Bash(awk '/^project:/{f=1} f&&/key:/{print $2; exit}' "$CFG"), Bash(awk '/^board:/{f=1} f&&/id:/{print $2; exit}' "$CFG"), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(printf:*), Bash(sort:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Read, Write, Glob, Grep, TodoWrite, Agent, Workflow, Skill, AskUserQuestion, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__atlassian__*
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(curl:*), Bash(awk '/^project:/{f=1} f&&/key:/{print $2; exit}' "$CFG"), Bash(awk '/^board:/{f=1} f&&/id:/{print $2; exit}' "$CFG"), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(printf:*), Bash(sort:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Read, Write, Glob, Grep, TodoWrite, Agent, Workflow, Skill, AskUserQuestion, mcp__github__*, mcp__plugin_co-dev_github__*, mcp__atlassian__*, mcp__co-dev__progress_board
 ---
 
 # Sprint Quick Wins
@@ -9,6 +9,10 @@ allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(curl:*), Bash(awk '/^
 Sweep every open issue the team holds, keep only the ones nobody has started, rate how easily each one can be fixed, and — after the user approves the list — fix the approved ones in parallel with `work-issue`.
 
 The run has two human gates and they are never merged: **approve the list** (Step 5), then **approve the PRs** (Step 8). Nothing is written to any tracker or pushed anywhere before the second gate, except the Jira transitions and QA comments that `work-issue` itself posts after its PRs are open. When `WORK_ISSUE_AUTO_PR` is set (auto-PR mode, see Step 8), the user has pre-approved gate 2 and it opens the PRs without asking; gate 1 always stays.
+
+## Progress board
+
+Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per candidate issue once they are listed, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## Arguments
 

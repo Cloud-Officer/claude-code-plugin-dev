@@ -288,7 +288,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
 0. **Initialize todo list** (all types)
 
-   Use `TodoWrite` to create a todo list of the workflow steps for this issue — always including "Design challenge and change record" (step 6), "Write and run tests" (step 8) and "Update docs: README, architecture, SOUP, db, user guide, changelog…" (step 8b) as their own items. Mark each item completed as you finish it. This survives context compaction and gives the user a stable progress view across long sessions.
+   Use `TodoWrite` to create a todo list of the workflow steps for this issue — always including these items, worded so: "Design and challenge, change record" (step 6), "Implement the changes" (step 7), "Write and run tests" (step 8), "Update docs: README, architecture, SOUP, db, user guide, changelog…" (step 8b), "Visual proof" (step 8c) and "Create PR" (step 9). Mark each item completed as you finish it. This survives context compaction and gives the user a stable progress view across long sessions; the co-dev mod draws these items as a gate checklist under the todo list and on the line above the prompt.
 
 1. **Get issue details** (all types) — Present to user before proceeding
    - GitHub: `mcp__github__issue_read` (method `get`, then `get_comments`; preferred) or `gh issue view <issue> --comments`

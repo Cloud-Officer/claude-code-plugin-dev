@@ -1,4 +1,4 @@
-import type { Run, RunAgent } from './state'
+import type { IssueResult, Run, RunAgent } from './state'
 
 export const WATCHED: readonly string[]
 export function workflowName(input: { name?: unknown; script?: unknown }): string | null
@@ -7,11 +7,13 @@ export function refOf(label: string): string | null
 export function refsOf(label: string): string[]
 export function phaseOf(tool: string, input: Record<string, unknown>): string | null
 export function noteCall(runs: readonly Run[], agentId: string, call: { tool: string; input: Record<string, unknown> }): Run[]
-export function outcomeOf(text: string | undefined): { ok: boolean; text: string } | null
+export function outcomeOf(text: string | undefined): { ok: boolean; question?: boolean; text: string } | null
+export function issueResult(one: unknown): IssueResult
+export function reportResults(text: string | undefined): Record<string, IssueResult>
 export function agentName(agent: RunAgent): string
 export function agentSummary(agent: RunAgent): string
 export function describeCall(tool: string, input: Record<string, unknown>): string
-export function startRun(runs: readonly Run[], run: { runId: string; name: string | null }): Run[]
+export function startRun(runs: readonly Run[], run: { runId: string; name: string | null; toolUseId?: string }): Run[]
 export function addAgent(runs: readonly Run[], agent: { runId: string; agentId: string; label: string }): Run[]
 export function hasAgent(runs: readonly Run[], agentId: string): boolean
 export function setStep(runs: readonly Run[], agentId: string, step: string): Run[]

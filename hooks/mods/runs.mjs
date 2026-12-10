@@ -75,8 +75,8 @@ function ensureRun(runs, runId) {
   return [...runs, { runId, name: null, agents: [] }].slice(-MAX_RUNS)
 }
 
-export function startRun(runs, { runId, name }) {
-  return update(ensureRun(runs, runId), runId, run => ({ ...run, name: name ?? run.name }))
+export function startRun(runs, { runId, name, toolUseId }) {
+  return update(ensureRun(runs, runId), runId, run => ({ ...run, name: name ?? run.name, ...(toolUseId ? { toolUseId } : {}) }))
 }
 
 export function addAgent(runs, { runId, agentId, label }) {
@@ -161,10 +161,32 @@ export function outcomeOf(text) {
   }
 
   if (typeof report.success !== 'boolean') return null
+  if (!report.success && Array.isArray(report.needs_input) && report.needs_input.length > 0) return { ok: false, question: true, text: clip('question: ' + report.needs_input[0]) }
 
   return report.success
     ? { ok: true, text: clip(report.pr_title || report.title || report.summary || 'ready') }
     : { ok: false, text: clip('blocked: ' + (report.block_reason || 'no reason given')) }
+}
+
+export function issueResult(one) {
+  return {
+    ok: one?.success === true,
+    question: Array.isArray(one?.needs_input) && one.needs_input.length > 0,
+    tests: typeof one?.test_status === 'string' && one.test_status.trim() !== '',
+    docs: typeof one?.docs_status === 'string' && one.docs_status.trim() !== '',
+    proof: Array.isArray(one?.proof_targets) && one.proof_targets.length > 0,
+    reason: one?.success === true ? null : String(one?.block_reason ?? '') || null,
+  }
+}
+
+export function reportResults(text) {
+  const report = parseReport(text)
+
+  if (report === null || typeof report !== 'object') return {}
+
+  const list = Array.isArray(report.results) ? report.results : typeof report.success === 'boolean' ? [report] : []
+
+  return Object.fromEntries(list.filter(one => one?.ref !== undefined && one?.ref !== null).map(one => [String(one.ref), issueResult(one)]))
 }
 
 export function finishAgent(runs, agentId, status, { text } = {}) {
@@ -172,7 +194,9 @@ export function finishAgent(runs, agentId, status, { text } = {}) {
   const ended = { completed: 'done', failed: 'failed', stopped: 'stopped' }[status] ?? 'done'
   const end = ended === 'done' && outcome?.ok === false ? 'failed' : ended
 
-  return updateAgent(runs, agentId, agent => ({ ...agent, status: end, step: end, phase: end, outcome: outcome?.text ?? agent.outcome ?? null }))
+  const results = reportResults(text)
+
+  return updateAgent(runs, agentId, agent => ({ ...agent, status: end, step: end, phase: end, outcome: outcome?.text ?? agent.outcome ?? null, ...(Object.keys(results).length ? { results } : {}) }))
 }
 
 export function agentName(agent) {
@@ -215,14 +239,27 @@ function withPr(agent, url) {
 }
 
 export function attachPr(runs, { agentId, haystack, url }) {
-  if (agentId && hasAgent(runs, agentId)) return updateAgent(runs, agentId, agent => withPr(agent, url))
+  const mentioned = agent => agentRefs(agent).filter(ref => mentions(haystack, ref))
+  const byRef = (list, agent) => {
+    const refs = mentioned(agent)
 
-  const matches = agent => agentRefs(agent).some(ref => mentions(haystack, ref))
+    return refs.length === 0 ? list : list.map(run => (run.agents.some(one => one.id === agent.id) ? { ...run, prsByRef: { ...run.prsByRef, ...Object.fromEntries(refs.map(ref => [ref, url])) } } : run))
+  }
+
+  if (agentId && hasAgent(runs, agentId)) {
+    const agent = runs.flatMap(run => run.agents).find(one => one.id === agentId)
+
+    return byRef(updateAgent(runs, agentId, one => withPr(one, url)), agent)
+  }
+
+  const matches = agent => mentioned(agent).length > 0
   const run = [...runs].reverse().find(one => one.agents.some(matches))
 
   if (!run) return runs
 
-  return updateAgent(runs, run.agents.find(matches).id, agent => withPr(agent, url))
+  const agent = run.agents.find(matches)
+
+  return byRef(updateAgent(runs, agent.id, one => withPr(one, url)), agent)
 }
 
 export function visible(runs) {
