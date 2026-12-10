@@ -127,7 +127,7 @@ many agents run at once.
 | Syntax gate | `scripts/check-workflow-syntax.js` | Wraps each workflow script in the harness shape and runs `node --check` on it; fails if zero scripts are found | `workflow-helpers.js` |
 | Consistency gate | `scripts/check-repo-consistency.js` | Cross-checks the three manifests, every skill's frontmatter (and that its `description` stays within the Agent Skills 1,024-character limit), every agent's frontmatter (and that its `tools` list holds no write tool and no wildcard), that no skill or agent grants `xargs`, `env`, `timeout`, `gtimeout`, `find` or `awk` with a wildcard before a fixed command or path, or `rm` or `sed` with any wildcard, every `${CLAUDE_PLUGIN_ROOT}` path in docs and skills, and every `plugin.json` keyword (unique, and present in the repo's own text) | `workflow-helpers.js` (`ROOT`), `node:fs`, `node:path` |
 | Tests | `tests/*.test.js` (53 files) | Pure-function tests over sliced workflow declarations, the `safeAgent` and `readArgs` behaviour of all six scripts, a parity check on helpers copied between scripts, a check that every hook goes through the shared hook library, a one-line comment cap on every script, and contract tests that read `SKILL.md` text — guardrail cross-references, heredoc fencing, interpolation-boundary patterns — two of which extract a skill's `bash` block and execute it, and one that drives `db-tunnel.sh` and `db-tunnel.ps1` against a fake `ssm-jump` | `node:test`, `node:assert`, `workflow-helpers.js`, host `bash`, `pwsh` when installed |
-| CI | `.github/workflows/build.yml` | The `js_unit_tests` job runs `npm ci`, the two gates and `node --test 'tests/*.test.js'`; separate jobs run actionlint, ESLint, markdownlint, Semgrep, ShellCheck and yamllint | GitHub Actions |
+| CI | `.github/workflows/build.yml` | The `js_unit_tests` job runs `npm ci`, the two gates, `node --test 'tests/*.test.js'` and the mod tests through `npx -y @anthropic-ai/claude-code@latest plugin test .`; separate jobs run actionlint, ESLint, markdownlint, Semgrep, ShellCheck and yamllint | GitHub Actions |
 
 ### Why workflow scripts are not modules
 
@@ -163,7 +163,8 @@ Hook scripts are ordinary Node scripts, so they need no copies: their shared ent
 This repository has **no `soup.json` and no `soup.md`**, and `package-lock.json` declares zero runtime dependencies —
 `package.json` exists only as a marker so the CI generator emits the `js_unit_tests` job. Everything the scripts use is
 in the Node standard library (`node:fs`, `node:path`, `node:test`, `node:assert`, `node:child_process`, `node:crypto`, `node:events`,
-`node:os`).
+`node:os`). The mod tests fetch the Claude Code CLI (`@anthropic-ai/claude-code@latest`) through `npx` at test time;
+it is test-time tooling, never shipped, and deliberately unpinned.
 
 The real third-party surface is the **15 MCP servers declared in `.mcp.json`**, which Claude Code spawns at session
 start. They are listed here because nothing else in the repository lists them, and because the PR template's SOUP
@@ -481,6 +482,7 @@ control; the keyword scan around it is a model obligation.
 | An agent returns a path outside the repository | Writes outside the working tree | `safeRepoPath` rejects it; the file becomes a `blocked` record with a reason |
 | Injected instructions in read content | Agent follows attacker text | Data-boundary clauses in all 42 skills plus the payload `data_notice` — prompt-level only, not enforced |
 | An MCP server ships a bad or hostile release | Whatever that server's credentials allow | Accepted risk: nothing is version-pinned, by choice. The two individually maintained servers (`appstore`, `playstore`) are the sharpest edge |
+| A mod regresses, or a Claude Code release breaks it | Wrong links, report card, pane or status line | `npx -y @anthropic-ai/claude-code@latest plugin test .` runs `hooks/mods/*.test.tsx` in the `js_unit_tests` CI job |
 | A workflow script gets a syntax error | It can never be loaded, and cannot be caught by importing it | `check-workflow-syntax.js` wraps it in the harness shape and runs `node --check` in CI |
 | A skill, manifest or documented path drifts | Broken plugin metadata or dead `${CLAUDE_PLUGIN_ROOT}` references | `check-repo-consistency.js` fails CI on manifest disagreement, missing frontmatter, a skill description over 1,024 characters, an unresolvable path, or an unused keyword |
 | A skill pre-approves a utility that runs or deletes anything (`xargs <cmd>`, `find -exec`, awk `system()`, `sed -i`, `rm`) | A prompt-injected session executes or deletes without a permission prompt | `check-repo-consistency.js` fails CI on `Bash(xargs:*)`-style grants; `rm` and `sed` are granted only as the exact documented command, `find` and `awk` only with a fixed path or program |
@@ -488,21 +490,23 @@ control; the keyword scan around it is a model obligation.
 ## Build and verification
 
 There is nothing to build. After `npm ci` — the lock file declares no packages — the `js_unit_tests` job in
-`.github/workflows/build.yml` runs three commands, and they are the same three to run locally:
+`.github/workflows/build.yml` runs four commands, and they are the same four to run locally:
 
 ```bash
 node scripts/check-workflow-syntax.js
 node scripts/check-repo-consistency.js
 node --test 'tests/*.test.js'
+npx -y @anthropic-ai/claude-code@latest plugin test .
 ```
 
 `tests/mods.test.js` covers the mods' pure modules in that run. `tests/query-db-tunnel.test.js` runs `db-tunnel.ps1`
 under `pwsh` (preinstalled on `ubuntu-latest`) with `Get-CimInstance`, `Get-NetTCPConnection` and `Start-Process`
-stubbed through `ps` and `lsof`; without `pwsh` it falls back to source checks. Three more checks need the `claude` CLI and are run by hand:
-`claude plugin validate .` reads the hooks module the way Claude Code loads it, `claude plugin test .` runs
+stubbed through `ps` and `lsof`; without `pwsh` it falls back to source checks. The last command runs
 `hooks/mods/*.test.tsx` (links, report card, pane state across surfaces, status line) against Claude Code's test kit,
-and `tsc -p .` type-checks the module against the API declarations Claude Code writes to the uncommitted
-`.claude-plugin/types/`.
+unpinned so the mods are tested against the current Claude Code release; it needs no login. Two more checks need the
+`claude` CLI and are run by hand: `claude plugin validate .` reads the hooks module the way Claude Code loads it, and
+`tsc -p .` type-checks the module against the API declarations Claude Code writes to the uncommitted
+`.claude-plugin/types/`, which only a logged-in session loading the mod produces.
 
 Six linters run as separate CI jobs: actionlint, ESLint, markdownlint, ShellCheck and yamllint on pull requests, and Semgrep on
 every build. `markdownlint` covers
