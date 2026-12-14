@@ -245,16 +245,16 @@ test('reads the TOTP seed, not the current code, and collects every reference', 
   assert.throws(() => proof.secret({ PROOF_PASSWORD_USER: 'op://QA/{{x}}/password' }, 'user', 'password'), /op:\/\/ reference/)
 })
 
-test('resolves every reference in a single op inject call', () => {
+test('resolves every reference in a single op inject call', async () => {
   const calls = []
   const run = (bin, args, options) => {
     calls.push([bin, args])
     return { status: 0, stdout: options.input.replace(/\{\{ op:\/\/QA\/(\w+)\/[^}]+ \}\}/g, (_, item) => 'value-' + item + '\nline2') }
   }
-  const values = proof.injectAll(['op://QA/a/password', 'op://QA/b/one-time password'], { run })
+  const values = await proof.injectAll(['op://QA/a/password', 'op://QA/b/one-time password'], { run })
   assert.deepStrictEqual(calls, [['op', ['inject']]])
   assert.deepStrictEqual([...values.values()], ['value-a\nline2', 'value-b\nline2'])
-  assert.throws(() => proof.injectAll(['op://QA/a/password'], { run: () => ({ status: 1, stdout: '' }) }), /did not unlock/)
+  await assert.rejects(proof.injectAll(['op://QA/a/password'], { run: () => ({ status: 1, stdout: '' }) }), /did not unlock/)
 })
 
 test('decides when to use the session broker', () => {
@@ -326,12 +326,107 @@ test('the broker serves only 1Password references and stops on request', async (
   await withBroker(run, async (env, start) => {
     await start()
     const sock = proof.brokerSocket(env)
-    assert.deepStrictEqual(await proof.ask(sock, { ref: '/etc/passwd' }, 5000), { error: 'not a PROOF_* reference of this session' })
-    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://Private/bank/password' }, 5000), { error: 'not a PROOF_* reference of this session' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: '/etc/passwd' }, 5000), { error: 'not a PROOF_* reference of this session', code: 'unknown-reference' })
+    assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://Private/bank/password' }, 5000), { error: 'not a PROOF_* reference of this session', code: 'unknown-reference' })
     assert.deepStrictEqual(await proof.ask(sock, { ref: 'op://QA/admin/password' }, 5000), { value: 'v' })
     assert.deepStrictEqual(await proof.ask(sock, { stop: true }, 5000), { stopped: true })
     assert.strictEqual(fs.existsSync(sock), false)
   })
+})
+
+const OK = (bin, args, options) => ({ status: 0, stdout: options.input.replace(/\{\{ [^}]+ \}\}/g, 'v4lue') })
+const DISMISSED = { status: 1, stdout: '', stderr: '[ERROR] 2026/12/13 10:00:00 error initializing client: authorization prompt dismissed, please try again\n' }
+
+test('warm asks 1Password once up front and never returns a secret', async () => {
+  let prompts = 0
+  await withBroker((...args) => { prompts++; return OK(...args) }, async (env, start) => {
+    assert.deepStrictEqual(await proof.warmBroker(env, { start }), { warmed: 2 })
+    assert.strictEqual(await proof.brokered(env, env, 'admin', 'password', { start }), 'v4lue')
+    assert.strictEqual(prompts, 1)
+  })
+})
+
+test('warm does not prompt without a password login or with the broker off', async () => {
+  const start = () => assert.fail('the broker must not start')
+  const env = { CLAUDE_PID: String(process.pid), PROOF_BACKEND: 'rc', PROOF_WEB_URL: 'http://localhost:1', PROOF_ACCOUNTS: 'admin=qa@example.com', PROOF_PASSWORD_ADMIN: 'op://QA/admin/password' }
+  assert.strictEqual((await proof.warmBroker(env, { start })).warmed, 0)
+  assert.strictEqual((await proof.warmBroker({ ...env, PROOF_LOGIN: 'password', PROOF_BACKEND: '' }, { start })).warmed, 0)
+  assert.match((await proof.warmBroker({ ...env, PROOF_LOGIN: 'password', PROOF_BROKER: 'off' }, { start })).reason, /broker is off/)
+})
+
+test('a retry after a locked vault prompts again and succeeds', async () => {
+  let prompts = 0
+  await withBroker((...args) => ++prompts === 1 ? DISMISSED : OK(...args), async (env, start) => {
+    await assert.rejects(proof.warmBroker(env, { start }), error => error.code === '1password-locked' && /prompt dismissed/.test(error.message))
+    await assert.rejects(proof.warmBroker(env, { start }), /broker warm --retry/)
+    assert.strictEqual(prompts, 1)
+    assert.deepStrictEqual(await proof.warmBroker(env, { start, retry: true }), { warmed: 2 })
+    assert.strictEqual(prompts, 2)
+  })
+})
+
+test('a retry while the prompt is open joins it, and stop is answered at once', async () => {
+  let prompts = 0
+  let unlock
+  const run = (...args) => { prompts++; return new Promise(done => { unlock = () => done(OK(...args)) }) }
+  await withBroker(run, async (env, start) => {
+    await start()
+    const first = proof.warmBroker(env, { start })
+    while (!unlock) await new Promise(done => setTimeout(done, 5))
+    const second = proof.warmBroker(env, { start, retry: true })
+    await new Promise(done => setTimeout(done, 50))
+    unlock()
+    assert.deepStrictEqual(await Promise.all([first, second]), [{ warmed: 2 }, { warmed: 2 }])
+    assert.strictEqual(prompts, 1)
+  })
+  await withBroker(() => new Promise(() => {}), async (env, start) => {
+    await start()
+    await new Promise(done => setTimeout(done, 20))
+    assert.deepStrictEqual(await proof.ask(proof.brokerSocket(env), { stop: true }, 2000), { stopped: true })
+  })
+})
+
+test('one wrong reference is named as such and does not block the others', async () => {
+  const run = (bin, args, options) => options.input.includes('one-time password')
+    ? { status: 1, stdout: '', stderr: '[ERROR] 2026/12/13 10:00:00 could not resolve item UUID for item admin: could not find item admin in vault QA\n' }
+    : OK(bin, args, options)
+  await withBroker(run, async (env, start) => {
+    assert.strictEqual(await proof.brokered(env, env, 'admin', 'password', { start }), 'v4lue')
+    await assert.rejects(proof.brokered(env, env, 'admin', 'otp', { start }), error => error.code === 'bad-reference' && /could not find item admin/.test(error.message))
+  })
+})
+
+test('the broker restarts for references of another repository', async () => {
+  await withBroker(OK, async (env, start) => {
+    await start()
+    const other = { ...env, PROOF_PASSWORD_ADMIN: 'op://QA/other/password' }
+    let second
+    const restart = () => proof.serveBroker(other, { run: OK, exit: () => {} }).then(b => { second = b })
+    try {
+      assert.strictEqual(await proof.brokered(other, other, 'admin', 'password', { start: restart }), 'v4lue')
+      assert.ok(second)
+    } finally {
+      second?.stop(0)
+    }
+  })
+})
+
+test('op failures are told apart', () => {
+  const code = out => proof.opFailure(out).code
+  assert.strictEqual(code({ error: { code: 'ETIMEDOUT' } }), '1password-locked')
+  assert.strictEqual(code({ error: { code: 'ENOENT' } }), 'op-failed')
+  assert.strictEqual(code({ stderr: '' }), '1password-locked')
+  assert.strictEqual(code({ stderr: '[ERROR] "admin" isn\'t an item in the "QA" vault' }), 'bad-reference')
+  assert.strictEqual(code({ stderr: '[ERROR] item \'QA/admin\' does not have a field \'pasword\'' }), 'bad-reference')
+  assert.strictEqual(code({ stderr: '[ERROR] dial tcp: no such host' }), 'op-failed')
+  assert.deepStrictEqual(proof.opFailure({ stderr: 'warning\n[ERROR] 2026/12/13 10:00:00 dial\u001b[31m' + 'x'.repeat(300) }).detail.length, 200)
+})
+
+test('the async runner returns output, kills a slow command and reports a missing one', async () => {
+  const node = process.execPath
+  assert.deepStrictEqual(await proof.runAsync(node, ['-e', 'process.stdin.pipe(process.stdout)'], { input: 'hi', timeout: 20000 }), { status: 0, stdout: 'hi', stderr: '', error: undefined })
+  assert.strictEqual((await proof.runAsync(node, ['-e', 'setInterval(() => {}, 1000)'], { input: '', timeout: 100 })).error.code, 'ETIMEDOUT')
+  assert.strictEqual((await proof.runAsync('/nonexistent/op', [], { input: '', timeout: 1000 })).error.code, 'ENOENT')
 })
 
 const http = require('node:http')
@@ -445,6 +540,11 @@ test('check accepts a captured proof or a real failure and rejects deferrals', (
   assert.strictEqual(proof.checkProof(body('Skipped: backend-only change.'), { uiChange: false }).kind, 'skipped')
   assert.throws(() => proof.checkProof(body('None: not captured in this batch; QA checks the screens.')), /failure code/)
   assert.throws(() => proof.checkProof(body('None: later: QA will check.')), /failure code/)
+  assert.strictEqual(proof.checkProof(body('None: 1password-locked: skipped by the user.')).code, '1password-locked')
+  assert.throws(() => proof.checkProof(body('None: 1password-locked: 1Password was not unlocked.')), /ask the user to unlock/)
+  const cli = input => spawnSync(process.execPath, [path.join(__dirname, '..', 'skills', 'work-issue', 'scripts', 'proof.js'), 'check'], { input, encoding: 'utf8' }).status
+  assert.strictEqual(cli(body('None: backend-down: refused.')), 0)
+  assert.strictEqual(cli(body('None: 1password-locked: refused.')), 1)
   assert.throws(() => proof.checkProof(body('Pending: screens are posted on the issue after the PR opens.')), /Pending/)
   assert.throws(() => proof.checkProof(body('Skipped: no time.')), /cannot skip/)
   assert.throws(() => proof.checkProof(body('')), /empty/)
@@ -460,6 +560,7 @@ test('config reports prerequisites the device cannot meet, with their None: line
   ])
   assert.deepStrictEqual(proof.config(ENV).unmet, [])
   assert.throws(() => proof.parsePrerequisites('market=not-a-code:x'), /PROOF_PREREQUISITES entry/)
+  assert.throws(() => proof.parsePrerequisites('market=1password-locked:x'), /PROOF_PREREQUISITES entry/)
   assert.throws(() => proof.parsePrerequisites('market=screen-unreachable:'), /PROOF_PREREQUISITES entry/)
   assert.throws(() => proof.parsePrerequisites('$(id)=login-failed:x'), /PROOF_PREREQUISITES entry/)
 })

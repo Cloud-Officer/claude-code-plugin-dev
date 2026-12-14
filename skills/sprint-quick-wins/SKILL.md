@@ -210,7 +210,7 @@ A 🔴 row can only be fixed when the user names it by number; an issue that is 
 ## Step 6: Re-check, then fix in parallel
 
 1. **Re-run the Step 3 gate** on the approved issues — time has passed, and someone may have picked one up. Drop any that no longer pass and tell the user which and why.
-2. **Group by repo.** For each repo with approved issues, run `work-issue`'s parallel-mode preflight (its P1) from inside that repo (`cd` into it): resolve `DEFAULT_BRANCH` and `REPO_ROOT`, `git fetch --all --quiet`, and refuse that repo — reporting it — when its working tree is dirty or `origin/HEAD` is unset.
+2. **Group by repo.** For each repo with approved issues, run `work-issue`'s parallel-mode preflight (its P1) from inside that repo (`cd` into it): resolve `DEFAULT_BRANCH` and `REPO_ROOT`, `git fetch --all --quiet`, unlock 1Password for the visual proof when an approved issue may touch the UI, and refuse that repo — reporting it — when its working tree is dirty or `origin/HEAD` is unset.
 3. **Launch one `work-issue` workflow per repo, back to back**, so they run at the same time. For each repo: `cd` into it, then call the Workflow tool with the verbatim contents of `${CLAUDE_PLUGIN_ROOT}/skills/work-issue/work-issue.workflow.js` (Read it once and reuse the text) and:
 
    ```text
