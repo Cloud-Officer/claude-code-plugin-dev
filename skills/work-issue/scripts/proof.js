@@ -25,10 +25,14 @@ const OP_REF = /^op:\/\/[^\n\r\t"'`$\\|&<>;{}]+$/
 const SECRET_KEY = /^PROOF_(PASSWORD|TOTP)_[A-Z0-9_]+$/
 const BROKER_MAX_MS = 12 * 60 * 60 * 1000
 const BROKER_ANSWER_MS = 180000
+const BAD_REFERENCE = /isn't (?:an? (?:item|vault|section|field|file)|a valid)|could not (?:find|resolve) (?:the )?(?:item|vault|field|section)|does(?:n't| not) have an? (?:field|section|file)|invalid secret reference|more than one (?:item|vault) matches/i
+const LOCKED = /authorization|dismissed|denied|locked|not (?:currently )?signed in|session expired|desktop app/i
+const SKIPPED_BY_USER = 'None: 1password-locked: skipped by the user'
 
-function fail(message) {
+function fail(message, code) {
   const error = new Error(message)
   error.userFacing = true
+  if (code) error.code = code
   throw error
 }
 
@@ -123,7 +127,7 @@ function config(rawEnv, profile) {
 function parsePrerequisites(value) {
   return String(value ?? '').split(';').map(s => s.trim()).filter(Boolean).map(part => {
     const match = /^([a-z][a-z0-9_-]{0,31})=([a-z0-9-]+):\s*(\S[^\n\r]*)$/.exec(part)
-    if (!match || !NONE_CODES.includes(match[2])) fail('PROOF_PREREQUISITES entry ' + JSON.stringify(part) + ' is not name=<' + NONE_CODES.join('|') + '>:<reason>')
+    if (!match || !PREREQUISITE_CODES.includes(match[2])) fail('PROOF_PREREQUISITES entry ' + JSON.stringify(part) + ' is not name=<' + PREREQUISITE_CODES.join('|') + '>:<reason>')
     return { name: match[1], code: match[2], reason: match[3].trim(), none: 'None: ' + match[2] + ': ' + match[3].trim() }
   })
 }
@@ -144,11 +148,25 @@ function seedRef(ref) {
   return rest.length ? base + '?' + rest.join('&') : base
 }
 
+function opFailure(out) {
+  const lines = String(out.stderr ?? '').split('\n').map(l => l.replace(/[^\x20-\x7e]/g, ' ').trim()).filter(Boolean)
+  const line = (lines.find(l => l.startsWith('[ERROR]')) ?? lines[0] ?? '').replace(/^\[ERROR\]\s*(?:\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d\s*)?/, '').slice(0, 200)
+  if (out.error?.code === 'ETIMEDOUT') return { code: '1password-locked', detail: 'the unlock prompt was not answered' }
+  if (out.error?.code === 'ENOENT') return { code: 'op-failed', detail: 'the op command is not installed' }
+  if (BAD_REFERENCE.test(line)) return { code: 'bad-reference', detail: line }
+  if (!line || LOCKED.test(line)) return { code: '1password-locked', detail: line || 'is 1Password unlocked?' }
+  return { code: 'op-failed', detail: line }
+}
+
 function secret(env, name, kind, { run = spawnSync } = {}) {
   const { key, ref } = refFor(env, name, kind)
   const target = kind === 'otp' && !/[?&]attribute=otp\b/.test(ref) ? ref + (ref.includes('?') ? '&' : '?') + 'attribute=otp' : ref
   const out = run('op', ['read', '--no-newline', target], { encoding: 'utf8', timeout: 30000 })
-  if (out.status !== 0 || !String(out.stdout ?? '')) fail('op read failed for ' + key + ' (is 1Password unlocked?)')
+  if (out.status !== 0) {
+    const { code, detail } = opFailure(out)
+    fail(code + ': op read failed for ' + key + ' (' + detail + ')', code)
+  }
+  if (!String(out.stdout ?? '')) fail('bad-reference: 1Password returned no value for ' + key, 'bad-reference')
   return String(out.stdout)
 }
 
@@ -231,23 +249,52 @@ function secretRefs(env) {
   return [...refs]
 }
 
-function injectAll(refs, { run = spawnSync } = {}) {
+function runAsync(bin, args, { input, timeout, signal } = {}) {
+  return new Promise(resolve => {
+    const child = spawn(bin, args, { signal, stdio: ['pipe', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    let error
+    const timer = setTimeout(() => {
+      error = { code: 'ETIMEDOUT' }
+      child.kill()
+    }, timeout)
+    const done = status => {
+      clearTimeout(timer)
+      resolve({ status, stdout, stderr, error })
+    }
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+    child.stdin.on('error', () => {})
+    child.once('error', cause => {
+      error ??= cause
+      done(null)
+    })
+    child.once('close', status => done(error ? null : status))
+    child.stdin.end(input)
+  })
+}
+
+async function injectAll(refs, { run = runAsync, signal } = {}) {
   if (!refs.length) return new Map()
   for (const ref of refs) if (!OP_REF.test(ref)) fail('not a 1Password op:// reference')
   const template = refs.map((ref, i) => '<<' + i + '>>{{ ' + ref + ' }}<</' + i + '>>').join('\n') + '\n'
-  const out = run('op', ['inject'], { input: template, encoding: 'utf8', timeout: BROKER_ANSWER_MS - 10000 })
-  if (out.status !== 0) fail('1Password did not unlock or could not read a PROOF_* reference')
+  const out = await run('op', ['inject'], { input: template, encoding: 'utf8', timeout: BROKER_ANSWER_MS - 10000, signal })
+  if (out.status !== 0) {
+    const { code, detail } = opFailure(out)
+    fail(code + ': 1Password did not unlock or could not read a PROOF_* reference (' + detail + ')', code)
+  }
   const text = String(out.stdout ?? '')
   const values = new Map()
   refs.forEach((ref, i) => {
     const match = new RegExp('<<' + i + '>>([\\s\\S]*?)<</' + i + '>>').exec(text)
-    if (!match || !match[1]) fail('1Password returned no value for a PROOF_* reference')
+    if (!match || !match[1]) fail('bad-reference: 1Password returned no value for a PROOF_* reference', 'bad-reference')
     values.set(ref, match[1])
   })
   return values
 }
 
-function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => process.exit(code), checkMs = 5000 } = {}) {
+function serveBroker(env, { run = runAsync, now = Date.now, exit = code => process.exit(code), checkMs = 5000 } = {}) {
   const pid = sessionPid(env)
   const sock = brokerSocket(env)
   const started = now()
@@ -255,26 +302,52 @@ function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => proc
   const values = new Map()
   const failed = new Map()
 
-  const resolve = refs => {
+  const abort = new AbortController()
+  let inflight = null
+
+  const read = async refs => {
+    try {
+      for (const [ref, value] of await injectAll(refs, { run, signal: abort.signal })) values.set(ref, value)
+    } catch (error) {
+      if (error.code === 'bad-reference' && refs.length > 1) {
+        for (const ref of refs) await read([ref])
+        return
+      }
+      for (const ref of refs) failed.set(ref, { error: error.message, code: error.code })
+    }
+  }
+
+  const resolve = async (refs, retry = false) => {
+    if (retry && !inflight) failed.clear()
+    while (inflight) await inflight
     const wanted = refs.filter(ref => !values.has(ref) && !failed.has(ref))
     if (!wanted.length) return
-    try {
-      for (const [ref, value] of injectAll(wanted, { run })) values.set(ref, value)
-    } catch (error) {
-      for (const ref of wanted) failed.set(ref, error.message)
-    }
+    inflight = read(wanted).finally(() => { inflight = null })
+    await inflight
+  }
+
+  const answer = async request => {
+    const refs = request?.warm === true ? request.refs : [request?.ref]
+    if (!Array.isArray(refs) || !refs.every(ref => allowed.has(ref))) return { error: 'not a PROOF_* reference of this session', code: 'unknown-reference' }
+    await resolve(refs, request.retry === true)
+    const bad = refs.find(ref => failed.has(ref))
+    if (bad !== undefined) return failed.get(bad)
+    return request.warm === true ? { warmed: refs.length } : { value: values.get(refs[0]) }
   }
 
   const server = net.createServer(conn => {
     let buffer = ''
+    let received = false
     conn.setEncoding('utf8')
     conn.on('error', () => {})
     conn.on('data', chunk => {
+      if (received) return
       buffer += chunk
       if (!buffer.includes('\n')) {
-        if (buffer.length > 4096) conn.destroy()
+        if (buffer.length > 65536) conn.destroy()
         return
       }
+      received = true
       let request
       try {
         request = JSON.parse(buffer.slice(0, buffer.indexOf('\n')))
@@ -285,16 +358,14 @@ function serveBroker(env, { run = spawnSync, now = Date.now, exit = code => proc
         conn.end(JSON.stringify({ stopped: true }) + '\n')
         return stop(0)
       }
-      const ref = String(request?.ref ?? '')
-      if (!allowed.has(ref)) return conn.end(JSON.stringify({ error: 'not a PROOF_* reference of this session' }) + '\n')
-      resolve([ref])
-      conn.end(JSON.stringify(values.has(ref) ? { value: values.get(ref) } : { error: failed.get(ref) }) + '\n')
+      answer(request).then(reply => conn.end(JSON.stringify(reply) + '\n'), () => conn.destroy())
     })
   })
 
   let timer = null
   function stop(code) {
     clearInterval(timer)
+    abort.abort()
     server.close()
     fs.rmSync(sock, { force: true })
     values.clear()
@@ -361,28 +432,48 @@ function startBroker(env) {
   child.unref()
 }
 
-async function brokered(rawEnv, env, name, kind, { start = startBroker, answerMs = BROKER_ANSWER_MS, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
-  const { key, ref } = refFor(env, name, kind)
-  const want = kind === 'otp' ? seedRef(ref) : ref
+async function askBroker(rawEnv, request, label, { start = startBroker, answerMs = BROKER_ANSWER_MS, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const sock = brokerSocket(rawEnv)
-  let reply = null
-  try {
-    reply = await ask(sock, { ref: want }, answerMs)
-  } catch (error) {
-    if (error.code === 'ETIMEDOUT') fail('1Password did not answer within ' + Math.round(answerMs / 1000) + ' s for ' + key)
-    start(rawEnv)
-    for (let i = 0; i < 50 && reply === null; i++) {
-      await sleep(200)
-      try {
-        reply = await ask(sock, { ref: want }, answerMs)
-      } catch (retry) {
-        if (retry.code === 'ETIMEDOUT') fail('1Password did not answer within ' + Math.round(answerMs / 1000) + ' s for ' + key)
-      }
+  const once = async () => {
+    try {
+      return await ask(sock, request, answerMs)
+    } catch (error) {
+      if (error.code === 'ETIMEDOUT') fail('1password-locked: 1Password did not answer within ' + Math.round(answerMs / 1000) + ' s for ' + label, '1password-locked')
+      return null
     }
   }
-  if (reply === null) fail('the secret broker did not start')
-  if (reply.error !== undefined || typeof reply.value !== 'string') fail(key + ': ' + (reply.error || 'no value') + ' (1Password is asked once per Claude Code session; run proof.js broker stop to ask again)')
-  return kind === 'otp' ? totp(reply.value) : reply.value
+  const startAndAsk = async () => {
+    start(rawEnv)
+    for (let i = 0; i < 50; i++) {
+      await sleep(200)
+      const reply = await once()
+      if (reply !== null) return reply
+    }
+    return fail('the secret broker did not start')
+  }
+  let reply = await once() ?? await startAndAsk()
+  if (reply.code === 'unknown-reference') {
+    await ask(sock, { stop: true }, 5000).catch(() => {})
+    reply = await startAndAsk()
+  }
+  if (reply.error !== undefined) fail(label + ': ' + reply.error + ' (1Password is asked once per Claude Code session; run proof.js broker warm --retry to ask again)', reply.code)
+  return reply
+}
+
+async function brokered(rawEnv, env, name, kind, deps) {
+  const { key, ref } = refFor(env, name, kind)
+  const { value } = await askBroker(rawEnv, { ref: kind === 'otp' ? seedRef(ref) : ref }, key, deps)
+  if (typeof value !== 'string') fail(key + ': no value')
+  return kind === 'otp' ? totp(value) : value
+}
+
+async function warmBroker(rawEnv, { retry = false, ...deps } = {}) {
+  const found = config(rawEnv)
+  const needed = (found.profiles ?? [found]).some(p => p.enabled && p.login.startsWith('password'))
+  if (!needed) return { warmed: 0, reason: 'no password login is configured' }
+  if (!brokerOn(rawEnv)) return { warmed: 0, reason: 'the secret broker is off' }
+  const { warmed } = await askBroker(rawEnv, { warm: true, refs: secretRefs(rawEnv), retry }, 'PROOF_* secrets', deps)
+  return { warmed }
 }
 
 async function secretValue(rawEnv, env, name, kind) {
@@ -499,6 +590,7 @@ function proofLine({ backend, device, plans, sha, head, link }) {
 }
 
 const NONE_CODES = ['build-failed', 'device-failed', 'backend-down', 'login-failed', 'no-login-email', '1password-locked', 'account-locked', 'screen-unreachable']
+const PREREQUISITE_CODES = NONE_CODES.filter(code => code !== '1password-locked')
 
 function visualProofSection(markdown) {
   const text = String(markdown).replace(/\r\n/g, '\n')
@@ -515,13 +607,14 @@ function visualProofSection(markdown) {
 function checkProof(markdown, { uiChange = true } = {}) {
   const body = visualProofSection(markdown)
   if (!body) fail('the Visual proof section is empty')
-  if (/^Pending:/.test(body)) fail('the Visual proof is still Pending: run P5 and replace it with the proof.js line output first')
+  if (/^Pending:/.test(body)) fail('the Visual proof is still Pending: capture the screens (or ask the user to unlock 1Password) and replace it with the proof.js line output first')
   if (/^Skipped:/.test(body)) {
     if (uiChange && !/^Skipped: (proof not configured|refused)/.test(body)) fail('a UI change cannot skip the proof unless proof is not configured or refused')
     return { ok: true, kind: 'skipped' }
   }
   const none = /^None: ([a-z0-9-]+): \S/.exec(body)
   if (/^None:/.test(body)) {
+    if (none?.[1] === '1password-locked' && body.replace(/\.$/, '') !== SKIPPED_BY_USER) fail('a locked 1Password is not a reason to skip the proof: ask the user to unlock it, and write "' + SKIPPED_BY_USER + '" only when they choose to skip')
     if (!none || !NONE_CODES.includes(none[1])) fail('None: needs a failure code (None: <' + NONE_CODES.join('|') + '>: <what failed>); a proof that was not attempted is not a failure')
     return { ok: true, kind: 'none', code: none[1] }
   }
@@ -928,6 +1021,8 @@ async function main(argv, rawEnv = process.env) {
           return { stopped: false }
         }
       }
+      if (f._[0] === 'warm') return warmBroker(rawEnv, { retry: f.retry === true })
+      if (f._[0] !== undefined) fail('usage: proof.js broker warm [--retry] | broker stop')
       await serveBroker(rawEnv)
       return new Promise(() => {})
     }
@@ -949,7 +1044,7 @@ async function main(argv, rawEnv = process.env) {
       return { locked: true }
     }
     case 'line': return { line: proofLine({ backend: f.backend, device: f.device, plans: f.plans, sha: f.sha, head: f.head, link: f.link }) }
-    case 'check': return checkProof(f.file && f.file !== true ? fs.readFileSync(f.file, 'utf8') : readStdin(), { uiChange: f['no-ui'] !== true })
+    case 'check': return checkProof(f.file && f.file !== true ? fs.readFileSync(f.file, 'utf8') : fs.readFileSync(0, 'utf8'), { uiChange: f['no-ui'] !== true })
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
     case 'publish-jira': return publishJira(env, { key: f.key, files: f._ })
@@ -963,7 +1058,7 @@ async function main(argv, rawEnv = process.env) {
       if (f._[0] === 'run') return runFlow(process.cwd(), { name: f._[1], ref: f.ref === true ? undefined : f.ref, timeout: f.timeout, args: f._.slice(2) })
       return fail('usage: proof.js flow list [--ref <ref>] | flow run <name> [--ref <ref>] [--timeout <s>] [args...]')
     }
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker warm [--retry] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
   }
 }
 
@@ -976,4 +1071,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
