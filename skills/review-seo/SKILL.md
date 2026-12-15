@@ -100,10 +100,23 @@ For each item, gather evidence per the Evidence rule. In **codebase** mode, read
 
 - `<script type="application/ld+json">` present where relevant (`Organization`, `WebSite`, `BreadcrumbList`, plus `Article`/`Product`/`FAQPage`/`SoftwareApplication` as applicable).
 - Valid JSON, `@context`/`@type` correct, fields match visible content. Recommend validating with Google Rich Results.
+- **Per-type field check.** For each JSON-LD block on the page sample (or each JSON-LD partial in codebase mode), look up the type's **required and recommended properties on Google's current rich-result documentation** (`WebSearch` → `developers.google.com/search/docs/appearance/structured-data/<type>`) in this run; never rely on a remembered table. Record one row per block: type, required properties missing, recommended properties missing, and these value checks:
+  - Dates (`datePublished`, `dateModified`, `startDate`, `endDate`, `validFrom`, `priceValidUntil`) are **ISO 8601** (`2026-03-01` or `2026-03-01T09:00:00+00:00`), not `March 1, 2026` or a Unix timestamp.
+  - Prices (`price`, `lowPrice`, `highPrice`) are **numeric** with a dot decimal (`19.99`), no currency symbol or thousands separator, and `priceCurrency` is an ISO 4217 code.
+  - `BreadcrumbList` items carry `position` values **1, 2, 3…** in order with no gap or repeat, and every item but the last has an `item` URL.
+  - A missing required property → Medium (the type is ineligible for its rich result); a wrong date or price format → Medium; a missing recommended property → Low.
+- **Retired rich results.** Never recommend adding **HowTo** markup as a rich-result win, and never present **FAQ** rich results as available: Google retired HowTo rich results and restricts or retires FAQ rich results (confirm the current state with `WebSearch`). Existing `FAQPage` markup is kept for machine readability (5.5), not for a SERP feature.
 
 ### 4.4 Sitemap
 
 - `sitemap.xml` exists, lists indexable pages, includes `<lastmod>`, excludes `noindex` pages, under 50MB / 50k URLs per file, and is referenced in `robots.txt`.
+- **Whole-sitemap pass** (every URL, not the page sample). Read every sitemap listed in `robots.txt` plus `/sitemap.xml`, follow each `<sitemapindex>` to its child sitemaps, and extract every `<loc>` (`curl -sL <sitemap> | grep -o '<loc>[^<]*</loc>'`). This reads sitemap files only — no page fetches — and reports, with counts and up to 20 example URLs each:
+  - **Query-string URLs** — any `<loc>` containing `?` (session, sort or tracking parameters create duplicate content).
+  - **Duplicate slugs** — the same last path segment under two or more paths (`/blog/pricing` and `/docs/pricing`), plus exact duplicate `<loc>` values and URLs that differ only by a trailing slash or letter case.
+- **Click depth and orphans.** Run a breadth-first crawl from the homepage over internal `<a href>` links: **sequential requests only, `GET`/`HEAD` only, capped at 500 pages**, same host, skip `rel="nofollow"` and non-HTML responses. Record each page's click depth (homepage = 0). Then report:
+  - **Click depth over 3** — sitemap URLs first reached at depth 4 or more.
+  - **URLs missing from internal links** — sitemap URLs no crawled page links to (orphans). Report these only as "not linked from the first 500 crawled pages" when the cap was reached.
+  - Record in the report the sitemap URL count, pages crawled, and whether the cap was reached. In **codebase** mode, derive the URL list from the routes and the sitemap generator config instead, and mark click depth N/A.
 
 ### 4.5 robots.txt
 
@@ -194,14 +207,14 @@ Audit steps:
 
 - **E-E-A-T** (Experience, Expertise, Authoritativeness, Trust) applies directly to AI citation: a named author with a real bio/credentials, visible `datePublished`/`dateModified`, and inline references to primary sources. **Never fabricate** authors or credentials — fake E-E-A-T is a documented black-hat tactic.
 - **Freshness (quantified).** AI engines strongly favor recent content (pages updated within ~30 days are cited materially more; unrefreshed pages lose citations over time). Recommend a **quarterly refresh** of high-value pages with updated data and a bumped `dateModified` in both content and JSON-LD.
-- **Cross-web authority (advisory, off-site).** AI citation correlates with third-party corroboration (authoritative sites, community platforms, reference sources) and overall domain authority — this is off-site and cannot be fixed in the codebase, so flag it as a recommendation, not a code finding. Note platform tendencies to guide investment: ChatGPT leans encyclopedic / Bing-indexed sources; Perplexity weights freshness and community content; Google AI Overviews lean on FAQ/HowTo structure. Verify these tendencies against current data — they change.
+- **Cross-web authority (advisory, off-site).** AI citation correlates with third-party corroboration (authoritative sites, community platforms, reference sources) and overall domain authority — this is off-site and cannot be fixed in the codebase, so flag it as a recommendation, not a code finding. Note platform tendencies to guide investment: ChatGPT leans encyclopedic / Bing-indexed sources; Perplexity weights freshness and community content; Google AI Overviews lean on question-and-answer structure in the visible content (not on HowTo markup, whose rich result is retired). Verify these tendencies against current data — they change.
 
 ## Phase 6: Content & On-Page
 
 - Heading hierarchy correct (no skipped levels).
 - All meaningful images have descriptive `alt`.
 - Links use descriptive text (not "click here").
-- Internal linking: important pages reachable; flag orphan pages (zero internal links).
+- Internal linking: important pages reachable; orphan pages (zero internal links) come from the 4.4 whole-sitemap pass; report each once, there.
 - No broken internal links.
 
 ## Phase 7: Performance, Core Web Vitals, Accessibility & Best Practices
@@ -231,6 +244,26 @@ Engine: `mcp__chrome-devtools__lighthouse_audit` for the category scores (Access
 - Landmarks (`<main>`/`<nav>`/`<header>`), exactly one `<h1>`, ordered headings; logical focus order, visible focus states, full keyboard operability (no traps).
 - Valid ARIA (correct roles/attributes, no redundant/broken ARIA); tap targets ≥ 24×24 CSS px (WCAG 2.2), ~44px comfortable.
 - Honors `prefers-reduced-motion`; content reflows at 320px width and 200% zoom without loss.
+- Contrast comes from `lighthouse_audit` or from browser-computed styles (`getComputedStyle`), which resolve every colour format (`oklch()`, `color-mix()`, custom properties); never parse colour strings from CSS source, which misreads anything but `rgb()`/hex.
+
+The four measured checks below back the focus, keyboard, reflow and state claims above with evidence.
+
+**Keyboard pass** (live or both mode; WCAG 2.4.7, 2.4.3, 2.1.2). For each page in the page sample, open it with `new_page`, then press **`Tab` only** with `press_key` — never `Enter`, `Space` or arrow keys, so nothing is submitted, toggled or bought on production. After each press, run one `evaluate_script` that returns for `document.activeElement`: tag, accessible name, `outline`/`outline-offset`/`box-shadow`/`border-color`/`background-color` from `getComputedStyle` compared with the same element's values when unfocused, its `getBoundingClientRect()`, and whether it is hidden (`display:none`, `visibility:hidden`, `opacity:0`, `inert`, `aria-hidden="true"` ancestor, zero size, or off-viewport after scrolling into view). Stop when focus returns to the first element or reaches `<body>`, or after **100 presses** (record "cap reached"). Report per page:
+
+- Focusable count, and every element whose focus produces **no visible change** → Medium (2.4.7).
+- Every element **focused while hidden or off-screen** (skip links that become visible on focus pass) → Medium.
+- A **focus trap** (the same element sequence repeats without reaching the end) → High (2.1.2); focus order that jumps against reading order → Low.
+
+**Reflow at 320 CSS px** (live or both mode; WCAG 1.4.10). For each page in the page sample, call `emulate` with viewport `320x640x1`, reload, then `evaluate_script`: overflow is `document.documentElement.scrollWidth > document.documentElement.clientWidth`; list up to 20 elements whose `getBoundingClientRect().right` exceeds `clientWidth` (selector, width, right edge), skipping descendants of an element with `overflow-x: auto|scroll` (data tables and code blocks may scroll on their own). Overflow on a page → Medium, with the element list as evidence. Afterwards call `emulate` with no viewport to clear the emulation (each call replaces all emulation settings) so later traces and `lighthouse_audit` run at the default size. Prefer `emulate` over `resize_page`, which Chrome may clamp to a minimum window width.
+
+**Dead controls in source** (codebase or both mode). Use the `Grep` tool with `multiline: true` (tags span lines in JSX/TSX and Vue) over the template globs for the detected stack — `**/*.{erb,haml,slim}`, `**/*.blade.php`, `**/*.twig`, `**/*.{jsx,tsx}`, `**/*.vue`, `**/*.html` — plus `**/*.{css,scss,sass,less}` for styles, excluding `node_modules/`, `vendor/`, build output and test fixtures. Flag, with `file:line`:
+
+- **Button with no handler and no `type`** — a `<button>` with none of `type=`, `onClick`/`@click`/`v-on:click`/`onclick`/`data-action`/`wire:click`, and not inside a `<form>` (a button in a form defaults to submit). → Low.
+- **Link to nowhere** — `href="#"`, `href=""`, `href="javascript:void(0)"` or `javascript:` URLs, including ERB `link_to … "#"`, Blade/Twig `href="{{ '#' }}"`-style output. Use a `<button>` for actions. → Low.
+- **Removed focus outline** — `outline: none` or `outline: 0` (also Tailwind `outline-none`/`focus:outline-none`) in a `:focus` rule or class with no replacement (`box-shadow`, `border`, `outline` on `:focus-visible`, or `ring-*`/`focus-visible:` utilities on the same element) → Medium; a confirmed invisible focus from the keyboard pass outranks it.
+- **Placeholder copy** — `lorem ipsum` (any case), `TODO`, `FIXME`, `TBD`, `XXX` inside rendered text or attributes (`alt`, `title`, `placeholder`, `aria-label`), not in code comments. → Medium on a public page.
+
+**Required states** (codebase or both mode; live-only → N/A, because triggering server errors or submissions on production is not safe). For each form and each data view (list, table, search results, dashboard widget) in source, check that the template or component renders each state, and record a row per view: **loading**, **empty** (zero results), **error** (client-side validation with field messages), **submitting** (control disabled or busy while pending, no double submit), **server-error** (a failed request shows a message and keeps the user's input). Static server-rendered forms with no client-side fetch pass *loading* and *submitting* as N/A. Each missing state → Low; a missing server-error state on a form that takes payment or account data → Medium.
 
 ### 7.4 Best practices
 
@@ -266,9 +299,9 @@ Pre-report verification: every applicable phase task is complete and each findin
 | Severity | Criteria |
 | --- | --- |
 | 🔴 Critical | Blocks indexing or AI visibility: `noindex`/robots blocking indexable pages, broken/missing sitemap, JS-only content invisible to non-JS crawlers, site returns wrong status codes |
-| 🟠 High | Missing titles/descriptions/canonical, no structured data, no Open Graph, redirect chains, no llms.txt on a content-heavy site |
-| 🟡 Medium | Weak/duplicate meta, thin schema coverage, heading-hierarchy issues, missing hreflang on i18n sites |
-| 🔵 Low | Alt-text gaps, non-descriptive link text, minor polish |
+| 🟠 High | Missing titles/descriptions/canonical, no structured data, no Open Graph, redirect chains, no llms.txt on a content-heavy site, keyboard focus trap |
+| 🟡 Medium | Weak/duplicate meta, thin schema coverage, JSON-LD missing a required property or with a non-ISO 8601 date or non-numeric price, heading-hierarchy issues, missing hreflang on i18n sites, invisible or hidden focus, horizontal overflow at 320 CSS px, removed focus outline, placeholder copy on a public page |
+| 🔵 Low | Alt-text gaps, non-descriptive link text, dead buttons or `href="#"` links, missing loading/empty/error/submitting/server-error state, sitemap query-string URLs, duplicate slugs, click depth over 3, minor polish |
 | ⚪ Info | Observations, GEO opportunities, FYI |
 
 Sort findings by severity (Critical → High → Medium → Low → Info), then by Area in the order the finding template lists (Technical SEO, GEO, Content, Performance, CWV, Accessibility, Best Practices), then by evidence path bytewise ascending; assign the `SEO-001…` ids only after sorting.
@@ -298,6 +331,10 @@ Write `docs/seo-audit.md` (`mkdir -p docs` first). Structure:
 
 [Per-check: expected / found (file:line or URL inline; the quoted tag/line in a fenced block per the Evidence rule) / PASS·FAIL·MISSING]
 
+[JSON-LD field table: one row per block — type, missing required, missing recommended, date / price / breadcrumb-order checks — and the Google doc URL each type was checked against]
+
+[Whole sitemap: sitemap files read, URL count, query-string URLs, duplicate slugs, pages crawled (cap reached or not), click depth over 3, URLs missing from internal links]
+
 ## GEO / AI Answer-Engine
 
 [llms.txt (spec-valid), llms-full.txt/expanded context, per-page .md, AI-crawler policy (training/search/user-fetch decisions + spelling), ai-plugin.json/JSON-LD entity depth, extractability, SSR/crawlability, entity & freshness]
@@ -309,6 +346,8 @@ Write `docs/seo-audit.md` (`mkdir -p docs` first). Structure:
 ## Performance, CWV & Accessibility
 
 [Lighthouse category scores (Accessibility / Best Practices / SEO), Core Web Vitals (LCP / INP / CLS) labelled field or lab, trace insights, and per-pillar findings — or "not run" + recommendation]
+
+[Keyboard pass per page: presses, focusable count, invisible focus, hidden/off-screen focus, traps, cap reached or not. Reflow at 320 CSS px per page: overflow yes/no and the overflowing elements. Dead controls: one row per hit with `file:line`. Required states: one row per form or data view with loading / empty / error / submitting / server-error marked present, missing or N/A]
 
 ## Findings
 
@@ -352,7 +391,9 @@ If any files changed, run `/co-dev:run-linters` and fix any errors (including ma
 - [ ] Titles, descriptions, canonical, viewport, `lang` checked
 - [ ] Open Graph / Twitter cards checked
 - [ ] JSON-LD structured data checked and validated
+- [ ] JSON-LD per-type required/recommended fields checked against Google's current docs; ISO 8601 dates, numeric prices, ordered breadcrumb positions verified; HowTo/FAQ rich results not recommended
 - [ ] sitemap.xml and robots.txt checked (and cross-referenced)
+- [ ] Whole sitemap read (every `<loc>`, indexes followed); query-string URLs, duplicate slugs, click depth over 3 and URLs missing from internal links reported; crawl sequential, `GET`/`HEAD` only, capped at 500 pages
 - [ ] Status codes / redirects / HTTPS / hreflang checked (live mode)
 - [ ] Technical: mobile-first content/link parity, tap targets, no intrusive interstitials checked
 - [ ] Technical: IndexNow + Bing Webmaster indexing checked (feeds ChatGPT retrieval)
@@ -367,6 +408,8 @@ If any files changed, run `/co-dev:run-linters` and fix any errors (including ma
 - [ ] Performance: measured from traces, not Lighthouse; field data (CrUX/Search Console) preferred when available; INP checked specifically
 - [ ] Headings, alt text, link text, orphans, broken links checked
 - [ ] Web quality via bundled chrome-devtools MCP: performance, CWV (LCP·INP·CLS), accessibility (WCAG), best-practices audited — or marked not-run
+- [ ] Accessibility: keyboard pass (`Tab` only, never `Enter`/`Space`) and 320 CSS px reflow measured per sampled page, emulation cleared afterwards — or N/A in codebase mode
+- [ ] Accessibility: dead-control lint run over every template type of the stack (ERB, Blade, Twig, JSX/TSX multi-line, Vue, HTML); required states checked per form and data view — or N/A in live-only mode
 - [ ] Consent banner (7.5): rendered pre-consent checks run when a CookieYes script is present; account checks run or marked not-run; no CookieYes write tool called
 - [ ] Page sample listed in the report header; findings sorted before `SEO-00N` ids assigned
 - [ ] `docs/seo-audit.md` written; approval requested before fixes
