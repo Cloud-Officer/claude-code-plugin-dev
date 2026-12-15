@@ -39,7 +39,7 @@ const FILE_FLAG = { gh: /^(--body-file|-F)$/, jira: /^(--template|-T)$/, api: /^
 function defaults() {
   const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache')
   const tmp = os.tmpdir()
-  let real = tmp
+  let real
   try {
     real = fs.realpathSync(tmp)
   } catch {
