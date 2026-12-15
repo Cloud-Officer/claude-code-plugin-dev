@@ -395,6 +395,18 @@ describe('format details', () => {
     assert.deepEqual(resources[2].items.map(i => i.text), ['One', 'Two'])
   })
 
+  it('drops an unterminated Android comment to the end of the file', () => {
+    const resources = loco.parseAndroid('<resources><string name="a">A</string><!-- <string name="tail">t</string></resources>')
+
+    assert.deepEqual(resources.map(r => r.name), ['a'])
+  })
+
+  it('escapes backslashes before pipes in the text table', () => {
+    const text = loco.renderText({ sets: [], unchecked: [], findings: [{ locale: 'fr', key: 'a\\|b', kind: 'missing-key', detail: 'x\\', file: 'f' }] })
+
+    assert.match(text, /\| fr \| a\\\\\\\|b \| missing-key \| x\\\\ \| f \|/)
+  })
+
   it('compares Android string arrays item by item', () => {
     const dir = tmp()
     const report = loco.check([

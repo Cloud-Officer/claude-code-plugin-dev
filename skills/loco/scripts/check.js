@@ -421,8 +421,23 @@ function attributes(text) {
   return out
 }
 
+function stripXmlComments(text) {
+  let out = ''
+  let at = 0
+
+  for (let open = text.indexOf('<!--'); open !== -1; open = text.indexOf('<!--', at)) {
+    out += text.slice(at, open)
+    const close = text.indexOf('-->', open + 4)
+
+    if (close === -1) return out
+    at = close + 3
+  }
+
+  return out + text.slice(at)
+}
+
 function parseAndroid(text) {
-  const body = text.replace(/<!--[\s\S]*?-->/g, '')
+  const body = stripXmlComments(text)
 
   if (!/<resources[\s>]/.test(body)) throw new Unchecked('no <resources> element')
   const resources = []
@@ -783,7 +798,7 @@ function pseudo(file, options = {}) {
 }
 
 function renderText(report) {
-  const cell = value => String(value).replace(/\|/g, '\\|').replace(/\n/g, ' ')
+  const cell = value => String(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ')
   const lines = []
 
   for (const set of report.sets) lines.push(set.format + ': source ' + set.source + ', locales ' + set.locales.join(', ') + ' (' + set.files.length + ' file' + (set.files.length === 1 ? '' : 's') + ')')
