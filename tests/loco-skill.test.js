@@ -60,3 +60,28 @@ describe('loco scan found-key set', () => {
     assert.match(skill, /jq -r '\.\[\]\.id' \| LC_ALL=C sort -u \| tee \/tmp\/loco-keys\.txt/)
   })
 })
+
+describe('loco check command', () => {
+  const frontmatter = skill.slice(0, skill.indexOf('\n---', 4))
+  const section = skill.slice(skill.indexOf('### Command: Check'), skill.indexOf('## String Catalogs'))
+
+  it('has a Check section before the String Catalogs section', () => {
+    assert.ok(skill.indexOf('### Command: Check') > skill.indexOf('### Command: Scan'))
+    assert.ok(section.length > 0)
+  })
+
+  it('grants the bundled checker and runs it through the plugin root', () => {
+    assert.match(frontmatter, /Bash\(\*\/skills\/loco\/scripts\/check\.js\*\)/)
+    assert.match(section, /"\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/loco\/scripts\/check\.js" check /)
+    assert.match(section, /"\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/loco\/scripts\/check\.js" pseudo --locale /)
+    assert.ok(fs.statSync(path.join(__dirname, '..', 'skills', 'loco', 'scripts', 'check.js')).mode & 0o111)
+  })
+
+  it('never reports an unchecked file as clean and confirms a pseudo-locale write', () => {
+    assert.match(section, /never as clean/)
+    assert.match(section, /never write it over an existing catalog/)
+    const confirm = skill.split('\n').find((line) => line.startsWith('7. **Confirm every local file write**'))
+
+    assert.match(confirm, /pseudo-locale/)
+  })
+})

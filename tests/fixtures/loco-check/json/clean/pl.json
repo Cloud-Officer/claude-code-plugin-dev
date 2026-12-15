@@ -1,0 +1,9 @@
+{
+  "greeting": "Cześć, {{name}}!",
+  "farewell": "Do widzenia",
+  "items_one": "{{count}} element",
+  "items_few": "{{count}} elementy",
+  "items_many": "{{count}} elementów",
+  "items_other": "{{count}} elementu",
+  "invite": "{gender, select, female {Zaprosiła cię} male {Zaprosił cię} other {Zaprosili cię}}"
+}

@@ -1,0 +1,7 @@
+{
+  "greeting": "Cześć!",
+  "items_one": "{{count}} element",
+  "items_many": "{{count}} elementów",
+  "items_other": "{{count}} elementu",
+  "invite": "{gender, select, female {Zaprosiła cię} male {Zaprosił cię}}"
+}

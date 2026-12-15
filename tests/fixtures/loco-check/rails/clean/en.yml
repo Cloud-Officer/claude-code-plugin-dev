@@ -1,0 +1,8 @@
+---
+en:
+  greeting: "Hello, %{name}!"
+  farewell: "Goodbye"
+  items:
+    one: "%{count} item"
+    other: "%{count} items"
+  invite: "{gender, select, female {She invited you} male {He invited you} other {They invited you}}"
