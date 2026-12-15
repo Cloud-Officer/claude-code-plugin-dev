@@ -45,6 +45,13 @@ This skill uses the following environment variables:
 
 A per-platform table variable is required exactly when step 3 resolves it for the request: an app with no export for a platform leaves that variable unset, and **all platforms** means every platform whose table variable is set.
 
+Optional, opt-in: the Firebase sessions export, the only source here of **users per version** (the crash tables count only installations that crashed). Set them only when the project exports sessions to BigQuery ([schema](https://firebase.google.com/docs/crashlytics/bigquery-dataset-schema)):
+
+- `BQ_SESSIONS_DATASET` — sessions dataset (Firebase names it `firebase_sessions`)
+- `BQ_SESSIONS_ANDROID_TABLE`, `BQ_SESSIONS_IOS_TABLE`, `BQ_SESSIONS_TVOS_TABLE` — the platform's batch sessions table (e.g. `com_example_app_IOS`)
+
+Without them, never report a crash rate or a crash-free percentage: say the sessions export is not configured.
+
 ## Steps
 
 ### 1. Validate environment
@@ -57,6 +64,10 @@ echo "BQ_CRASHLYTICS_DATASET=$BQ_CRASHLYTICS_DATASET"
 echo "BQ_CRASHLYTICS_ANDROID_TABLE=$BQ_CRASHLYTICS_ANDROID_TABLE"
 echo "BQ_CRASHLYTICS_IOS_TABLE=$BQ_CRASHLYTICS_IOS_TABLE"
 echo "BQ_CRASHLYTICS_TVOS_TABLE=$BQ_CRASHLYTICS_TVOS_TABLE"
+echo "BQ_SESSIONS_DATASET=$BQ_SESSIONS_DATASET"
+echo "BQ_SESSIONS_ANDROID_TABLE=$BQ_SESSIONS_ANDROID_TABLE"
+echo "BQ_SESSIONS_IOS_TABLE=$BQ_SESSIONS_IOS_TABLE"
+echo "BQ_SESSIONS_TVOS_TABLE=$BQ_SESSIONS_TVOS_TABLE"
 ```
 
 `BQ_PROJECT` and `BQ_CRASHLYTICS_DATASET` are always required — if either is missing, tell the user which one and stop. A table variable is required only when its platform is part of the request (step 3): if a requested platform's table variable is unset, or all three are unset, tell the user which variable(s) to set and stop.
@@ -192,6 +203,50 @@ GROUP BY app_version
 ORDER BY crash_count DESC
 LIMIT 20
 ```
+
+### Users and crashed users by version (needs the sessions export)
+
+Only when `BQ_SESSIONS_DATASET` and the platform's `BQ_SESSIONS_*_TABLE` are set; otherwise stop and say the sessions export is not configured. Users and crashed users are both counted as distinct `instance_id` from the sessions table, so crashed users are always a subset of users: each fatal crash is tied to its session through `firebase_session_id`. Bind `days` as `INT64` and the versions as `STRING` parameters. The batch sessions table lags up to a day behind the crash table.
+
+```sql
+WITH sessions AS (
+  SELECT DISTINCT session_id, instance_id, application.display_version AS app_version, event_timestamp
+  FROM `PROJECT.SESSIONS_DATASET.SESSIONS_TABLE`
+  WHERE event_timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days + 1 DAY)
+),
+users AS (
+  SELECT app_version, COUNT(DISTINCT instance_id) AS users
+  FROM sessions
+  WHERE event_timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days DAY)
+    AND app_version IN (@new_version, @previous_version)
+  GROUP BY app_version
+),
+crashes AS (
+  SELECT
+    c.application.display_version AS app_version,
+    COUNT(DISTINCT s.instance_id) AS crashed_users,
+    COUNT(DISTINCT c.event_id) AS fatal_events,
+    COUNT(DISTINCT IF(s.instance_id IS NULL, c.event_id, NULL)) AS unmatched_fatal_events
+  FROM `PROJECT.DATASET.TABLE` AS c
+  LEFT JOIN (SELECT DISTINCT session_id, instance_id FROM sessions) AS s
+    ON s.session_id = c.firebase_session_id
+  WHERE c.event_timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days DAY)
+    AND c.error_type = 'FATAL'
+    AND c.application.display_version IN (@new_version, @previous_version)
+  GROUP BY app_version
+)
+SELECT
+  u.app_version,
+  u.users,
+  IFNULL(c.crashed_users, 0) AS crashed_users,
+  IFNULL(c.fatal_events, 0) AS fatal_events,
+  IFNULL(c.unmatched_fatal_events, 0) AS unmatched_fatal_events
+FROM users AS u
+LEFT JOIN crashes AS c USING (app_version)
+ORDER BY u.app_version
+```
+
+A version missing from the result has no sessions in the window: report it as missing, never as zero users.
 
 ### Crashes by device/OS
 

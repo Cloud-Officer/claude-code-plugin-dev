@@ -1,7 +1,7 @@
 ---
 name: appstore
-description: Manage App Store Connect apps, builds, distribution, or Xcode Cloud. Use when the user wants to check builds, manage TestFlight beta groups and testers, read or respond to App Store reviews, manage in-app purchases and their price schedules, list app versions, check app status, list Xcode Cloud workflows or build runs, start an Xcode Cloud build, or investigate Xcode Cloud build failures, logs, and test results.
-allowed-tools: Bash(jq:*), Bash(curl:*), Bash(mktemp:*), Bash(unzip:*), Bash(find "$DIR/out" -maxdepth 3 -name:*), Bash(xcrun:*), Bash(command -v asc:*), Bash(env ASC_TELEMETRY_DISABLED=1 asc:*), mcp__appstore__*, mcp__plugin_co-dev_appstore__*
+description: Manage App Store Connect apps, builds, distribution, or Xcode Cloud, and check an iOS project before submission. Use when the user wants to check builds, manage TestFlight beta groups and testers, read or respond to App Store reviews, manage in-app purchases and their price schedules, list app versions, check app status, list Xcode Cloud workflows or build runs, start an Xcode Cloud build, investigate Xcode Cloud build failures, logs, and test results, run a pre-submission check (privacy manifest, required-reason APIs, third-party SDK manifests, purpose strings, tracking, SDK minimum), check listing limits (name, subtitle, keywords, promotional text, description), or decide whether a phased release should proceed, hold or halt (phased release gate).
+allowed-tools: Bash(jq:*), Bash(curl:*), Bash(mktemp:*), Bash(unzip:*), Bash(find "$DIR/out" -maxdepth 3 -name:*), Bash(xcrun:*), Bash(command -v asc:*), Bash(env ASC_TELEMETRY_DISABLED=1 asc:*), Bash(plutil -convert json -o -:*), Bash(xcodebuild -showBuildSettings:*), Read, Grep, Glob, Skill, mcp__xcode__GetTargetBuildSettings, mcp__plugin_co-dev_xcode__GetTargetBuildSettings, mcp__appstore__*, mcp__plugin_co-dev_appstore__*
 ---
 
 # App Store Connect
@@ -44,7 +44,7 @@ and no `asc-mcp` tool serves them.
 
 ## Usage
 
-1. **Understand the request**: what does the user want (builds, TestFlight, reviews, Xcode Cloud)?
+1. **Understand the request**: what does the user want (builds, TestFlight, reviews, Xcode Cloud, a pre-submission check, a phased-release gate)?
 2. **Identify the app**: use `mcp__appstore__apps_list` or `apps_search` if the app ID is not known.
 3. **Execute**: use the MCP tools, or the CLI fallback below.
 4. **Present results**: show version numbers, build numbers, states and dates clearly.
@@ -107,6 +107,75 @@ Confirm first (rule above), then call `xcode_cloud_build_runs_start` with exactl
 Add `clean: true` only if the user asks for a clean build.
 
 Workflow create, update and delete tools exist too. Deletes run as a preview by default and need a second call with the returned receipt; confirm with the user before that second call.
+
+## Pre-submission check
+
+Advice only: never edit `PrivacyInfo.xcprivacy`, `Info.plist` or build settings. First Read
+`${CLAUDE_PLUGIN_ROOT}/skills/appstore/references/ios-submission-rules.md`; every rule below comes from it. If its
+`Checked on` date is more than 6 months before today, say the rules may be out of date and list the Apple pages it cites.
+
+Run it from the app's project folder. Read plists as JSON with `plutil -convert json -o - <file>`; if that fails (for
+example on `<date>` or `<data>` values), Read the XML plist instead. A file that cannot be read either way is reported
+as **not checked**, never as passing.
+
+1. **Build settings.** With an open workspace, call `GetTargetBuildSettings` (Xcode MCP) for the app target. Otherwise
+   run `xcodebuild -showBuildSettings -json -project <project> -scheme <scheme>` (or `-workspace`), with
+   `-showBuildSettings` first. Keep `INFOPLIST_FILE`, every `INFOPLIST_KEY_*`, `XCODE_VERSION_ACTUAL` and `SDK_VERSION`.
+2. **Required-reason APIs.** Grep the app's own sources (`*.swift`, `*.m`, `*.mm`, `*.c`, `*.cpp`) for each category's
+   APIs. For each category found, the app's `PrivacyInfo.xcprivacy` must have an `NSPrivacyAccessedAPITypes` entry with
+   at least one reason code listed for that category. Block a missing entry, a code from another category, an unknown
+   code and an **SDK only** code in the app's manifest.
+3. **Never pick a reason code to make the check pass.** When an entry is missing or wrong, show the call sites and ask
+   the user what the code does with the value; name the codes whose wording matches their answer and let them choose.
+4. **Third-party SDKs.** Find the SDKs from `Podfile.lock`, `Package.resolved`, `Cartfile.resolved` and the
+   `*.xcframework` / `*.framework` bundles in the project. Warn for each SDK on Apple's list that ships no
+   `PrivacyInfo.xcprivacy` of its own: the app's manifest cannot cover it. Grep cannot see inside compiled binaries,
+   so say that a binary SDK's API use is judged only from its own manifest.
+5. **Purpose strings.** For each framework or API in the purpose-string table that the sources use, the key must be in
+   `Info.plist` or set as `INFOPLIST_KEY_<key>` in step 1's build settings, and not be empty. Name the file or setting
+   it was found in.
+6. **Tracking.** Compare `ATTrackingManager.requestTrackingAuthorization` calls, `NSUserTrackingUsageDescription`,
+   `NSPrivacyTracking` and `NSPrivacyTrackingDomains`. Report any mismatch the reference lists.
+7. **SDK minimum.** Compare `XCODE_VERSION_ACTUAL` and `SDK_VERSION` with the upload minimum. If neither is available,
+   report it as not checked.
+8. **Listing limits.** Find the app (`apps_list` / `apps_search`), then read every localization of the app info (name,
+   subtitle) and of the version being prepared (keywords, promotional text, description) with the `apps_` and
+   `app_versions_` tools. Never count by eye: pass each field to `jq` through a quoted heredoc, which gives characters
+   and UTF-8 bytes (keywords are limited in bytes, so a multibyte locale fills them sooner). If the text contains a
+   line that is exactly `LISTING_EOF`, report that field as not checked.
+
+   ```bash
+   jq -Rs 'rtrimstr("\n") | {chars: length, bytes: utf8bytelength}' <<'LISTING_EOF'
+   <field text>
+   LISTING_EOF
+   ```
+
+   Flag each field over its limit, a space after a comma, and a keyword word repeated from the name or subtitle, per
+   locale.
+
+Report one table: check, result (pass, warning, blocking, not checked), evidence (file and line, setting or locale), and
+what to do. Blocking items first.
+
+## Phased-release gate
+
+Answers PROCEED, HOLD or HALT for a version in phased release. First Read
+`${CLAUDE_PLUGIN_ROOT}/skills/appstore/references/phased-release-gate.md`; its thresholds and decision order are the
+only ones used. Work from counts (users and crashed users per version), never from rates.
+
+1. **Versions.** With `app_versions_` tools, find the version in phased release, its phased-release state and day, and
+   the previous live version.
+2. **Counts.** Run the `crashlytics` skill (`/co-dev:crashlytics`) with its "Users and crashed users by version" query
+   for iOS, both versions, over the days since the phased release started. That skill owns the environment variables
+   (including the opt-in `BQ_SESSIONS_DATASET` and `BQ_SESSIONS_IOS_TABLE`), shows the query first and applies its
+   failure rules.
+3. **Fallback.** If the sessions export is not configured or the query fails, ask the user for the four counts (users
+   and crashed users for each version, same window) and say where they came from in the answer.
+4. **No user count → HOLD.** With neither source, answer HOLD and say which count is missing and how to configure it.
+   Never estimate a user count from crash counts, installs or Apple's figures.
+5. **Decide.** Compute the test from the reference, show every input and value, and give the answer with its reason.
+6. **Acting on it.** On HALT, offer to pause the phased release; pausing is a state change, so the confirmation rule
+   applies. Say that iOS cannot roll back: a paused release still serves the new version to users who already have it,
+   and the fix is a new build.
 
 ## CLI fallback (`asc`)
 
