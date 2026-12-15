@@ -523,5 +523,8 @@ gate, and it is the reason the exclusion is safe rather than a hole.
 
 When changing a workflow script, the checks above verify that it parses, that its `safeAgent` and sliced pure helpers
 still behave, and that a few pinned prompt invariants hold — `migrate-code`'s fixer prompts keep their repo-root write
-scope, and `work-issue`'s implement prompt carries the `code-standards` comment block and the added-comment sweep. They
-verify nothing else about the prompts. Prompt changes are reviewed by reading them.
+scope, and `work-issue`'s implement prompt carries the `code-standards` comment block, the added-comment sweep and the
+test-evidence rules (a stale or pipe-masked pass is rerun, a bug test is revert-checked and its root cause labelled
+`Proven`, `Inferred` or `Unknown`, deliberate behaviour found with `git log -S` and a third cascading fix return
+`needs_input`), each matched in `SKILL.md`. They verify nothing else about the prompts. Prompt changes are reviewed by
+reading them.
