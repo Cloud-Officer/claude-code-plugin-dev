@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="greeting">Cześć, %1$s!</string>
+    <string name="farewell">Do widzenia</string>
+    <plurals name="items">
+        <item quantity="one">%d element</item>
+        <item quantity="few">%d elementy</item>
+        <item quantity="many">%d elementów</item>
+        <item quantity="other">%d elementu</item>
+    </plurals>
+    <string name="invite">{gender, select, female {Zaprosiła cię} male {Zaprosił cię} other {Zaprosili cię}}</string>
+</resources>

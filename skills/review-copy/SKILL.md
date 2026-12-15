@@ -96,6 +96,7 @@ Apply concrete, well-established microcopy rules. For each issue, quote the stri
 - **String concatenation / interpolation** — sentences built by concatenating fragments break translation and word order; use full strings with named interpolation instead.
 - **Pluralization** — hand-rolled `count + " items"` instead of the framework's plural rules; flag missing plural forms.
 - **Missing / untranslated keys** — keys present in the default locale but missing in others (or vice versa).
+- **Catalog check** — run **`co-dev:loco` check** on the catalogs (Rails YAML, `.xcstrings`, Android `strings.xml`, i18next/Loco JSON) for missing and extra keys, dropped placeholders, the CLDR plural forms each language needs and ICU messages that do not parse; it can also print a pseudo-locale for layout testing. Report its findings here, and list any file it reports as unchecked as not checked.
 - **Unused / removable strings** — run **`co-dev:loco` scan** to find translation keys no longer referenced in the codebase. Report them, and on approval remove them via **`co-dev:loco` delete** (it confirms before deleting). This keeps catalogs lean and cuts translation cost. For non-Loco projects, detect unused keys by cross-referencing catalog keys against code references (grep) and flag them.
 - **Locale-unsafe formatting** — hardcoded date/number/currency formats in copy instead of locale-aware formatting.
 - **Multi-project Loco** — a repo may map to several Loco projects (`LOCO_API_KEY_IOS`, `LOCO_API_KEY_ANDROID`, `LOCO_API_KEY_WEB`); scan/create/delete against the project that owns each string.
@@ -195,7 +196,7 @@ If files changed, run `/co-dev:run-linters` and fix any errors (including markdo
 - [ ] Every finding quotes the current string + a concrete rewrite with source
 - [ ] Microcopy checked: errors, empty states, dialogs, loading, buttons, labels/help text, placeholders
 - [ ] Voice/tone/terminology/capitalization/plain-inclusive language checked
-- [ ] i18n: hardcoded strings, concatenation, pluralization, missing keys, unused-key scan (`loco scan`) + removal (`loco delete`), locale-safe formatting checked
+- [ ] i18n: hardcoded strings, concatenation, pluralization, missing keys and placeholders (`loco check`), unused-key scan (`loco scan`) + removal (`loco delete`), locale-safe formatting checked
 - [ ] Copy a11y: link text, button labels, alt quality checked
 - [ ] Marketing copy checked (or marked out of scope)
 - [ ] `docs/copy-review.md` written; approval requested before fixes

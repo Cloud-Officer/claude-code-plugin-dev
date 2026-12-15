@@ -1,0 +1,8 @@
+---
+pl:
+  greeting: "Cześć!"
+  items:
+    one: "%{count} element"
+    many: "%{count} elementów"
+    other: "%{count} elementu"
+  invite: "{gender, select, female {Zaprosiła cię} male {Zaprosił cię}}"

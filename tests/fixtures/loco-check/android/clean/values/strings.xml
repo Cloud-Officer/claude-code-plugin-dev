@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Demo</string>
+    <string name="greeting">Hello, %1$s!</string>
+    <string name="farewell">Goodbye</string>
+    <plurals name="items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <string name="invite">{gender, select, female {She invited you} male {He invited you} other {They invited you}}</string>
+</resources>
