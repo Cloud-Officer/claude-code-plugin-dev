@@ -7,7 +7,8 @@ const os = require('node:os')
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const { execFileSync } = require('node:child_process')
-const { runners, parse, stripHeredocs } = require('./run-guard.js')
+const { runners, parse } = require('./run-guard.js')
+const { stripHeredocs } = require('./lib/heredoc.js')
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 const STATE_TTL_MS = 12 * 60 * 60 * 1000
