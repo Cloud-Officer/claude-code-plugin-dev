@@ -158,6 +158,9 @@ const SHARED = {
   parseRemote: /function parseRemote\(/,
   isComposeTool: /name\.split\('__'\)\.pop\(\)/,
   fields: /function fields\(value/,
+  stripHeredocs: /function stripHeredocs\(|function scan\(command/,
+  withoutCodeBlocks: /function withoutCodeBlocks\(/,
+  urlKey: /function urlKey\(/,
 }
 
 for (const [name, copy] of Object.entries(SHARED)) {

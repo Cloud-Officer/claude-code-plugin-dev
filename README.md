@@ -74,6 +74,7 @@ install works across multiple accounts and tenants.
 * Google Play Store review management and analytics, Android pre-submission checks and staged-rollout gate
 * Google Workspace integration (Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, Contacts, Chat) via optional [`workspace-mcp`](#google-workspace-mcp-optional) setup
 * Long runs that never wait unseen: a [hook](#ask-guard-hook) stops a long turn from ending on a plain-text question, and a [desktop notification](#waiting-notification-hook) fires whenever Claude waits for you
+* Outputs that cite only what was opened: a [claim guard](#claim-guard-hook) checks every doc, report, PR body, comment, email, Slack message and final answer for URLs, files, lines, tickets and PRs never opened in the session, and every session and subagent gets the rule that each claim carries its source
 * Interface [mods](#mods): clickable ticket links, a progress line above the prompt, milestone notices, gate checklists, a shared progress board, a live pane for parallel runs, report cards and a status line of counts
 
 ## Installation
@@ -1181,6 +1182,31 @@ A `PreToolUse` hook on Slack MCP tools (`hooks/slack-guard.js`, needs `node`) ch
 A `Stop` hook (`hooks/ask-guard.js`, needs `node`) catches the question that scrolls away. When a turn ran at least 10 tool calls since your last prompt and ends on a question in plain text (a last line ending in `?`, or a waiting phrase such as "waiting for your answer", "let me know which", "should I proceed", "dis-moi si"), it blocks the stop. Claude is told to ask with `AskUserQuestion`, which opens a dialog that stays on screen, or, when the choice needs no review at all, to take its recommended option and note it (under **AI calls** in a `work-issue` change record). Short chat turns, text in backticks or code blocks, and a turn already continued by a Stop hook are not checked. `CO_DEV_ASK_GUARD_MIN_TOOLS` changes the 10-call threshold, and `CO_DEV_ASK_GUARD=off` disables it.
 
 `work-issue` follows the same rule: it asks up front (step 5 for the what, step 6 for the how when more than one approach is sensible), asks straight away anything a person should review that comes up later, and never leaves such a question in the PR description. It makes silently only the choices that need no review, listed under **AI calls** in the change record as information. In a batch, an issue with a question is parked with `needs_input` while the others finish, every parked question is asked in one dialog at the end, and the parked issues then continue in parallel. Each question opens with the issue in plain words and what the choice decides, and each option says what happens if it is picked and its main downside, so you can answer without having read the issue.
+
+### Claim guard hook
+
+`hooks/claim-guard.js` (needs `node`) stops outputs from citing sources nobody opened. It applies to every skill, session and subagent.
+
+**What it remembers.** After each successful call, it adds to a per-session list what the call opened: a URL fetched with `WebFetch` or a fetch MCP tool, a file read with `Read`, a folder or file searched with `Grep` or `Glob`, a GitHub issue or PR or a Jira ticket viewed through an MCP tool, and the URLs, paths, tickets and PRs those results list. In Bash only known readers count (`curl`, `wget`, `gh api`, `gh pr view`/`list`/`diff`, `gh issue view`/`list`, `gh search`, `git show`/`log`/`diff`/`grep`/`blame`, `jira issue view`/`list`, and `cat`, `head`, `tail`, `sed`, `grep`, `rg`, `ls`, `jq` on a path); a command never counts just because it succeeded. What you type in a prompt counts too. Never counted: Claude's own text, Agent and Workflow results, background task notifications, hook messages, failed calls, a reference that a result only repeats from the call's own input (the body a create call echoes back, the query of a search), an output tool's result other than the URL of what it created, and what a file the session wrote says when it is read back (the file itself may still be cited). The list lives in `~/.cache/co-dev/claim-guard/<session>.jsonl` (mode 0600), shared by the session's subagents, kept across compaction, and removed when the session ends (files older than 7 days are removed too). It holds URLs without their fragment, paths, ticket and PR references, and hashes of six-word windows of each read result for the quote check; never the text itself.
+
+**What it checks.** Before a `Write` or `Edit` of a `*.md` or `*.mdx` file or anything under a `docs/` folder (not under `~/.claude/` or the temp folder), a GitHub or Atlassian create, update, comment or review call, a mail or Slack send, and a `gh pr`/`gh issue` `create`, `edit`, `comment` or `review`, a `gh api …/comments` or a `jira issue create`, `edit` or `comment add` in Bash (inline `--body`, a heredoc fed to `--body-file -`, or a body file), and when Claude ends its turn (the final answer). It reports:
+
+* a URL never fetched or returned by a tool (fragments ignored; `example.com`, `localhost`, `*.test` and URLs with `{`, `<`, `$` or `...` are placeholders and skipped);
+* a file never read or searched, a `path:line` (or `path#L12`, `path:12-20`) past the end of the file, and a `path:line` whose file does not exist (a path with no line that does not exist yet is skipped, as it may be a file to create);
+* a Jira key, `#123` or `owner/repo#123` never viewed (look-alikes such as `ISO-27001` or `UTF-8` are skipped);
+* in report files (`docs/**`, `*-report.md`, `*_REPORT.md`, `*-audit.md`), a quote of six words or more, in double quotes or a `>` block, that is not word for word in an opened source. This one only ever warns.
+
+Fenced and indented code blocks are not checked (inline backticks are), nor the file's own path, the `https://claude.ai/code/session_…` attribution, and references the plugin itself ships in its skills, agents, docs and hook context.
+
+**Modes.** `CO_DEV_CLAIM_GUARD` sets it:
+
+* `warn` (the default): the call goes ahead; Claude gets the list of unverified references with the instruction to open each source or remove the claim, and you see a one-line `claim-guard:` notice. At the end of a turn you see the notice only.
+* `block`: the call is denied with the list (at most 10, then a count); a turn that ends with an unverified reference is continued once, never twice.
+* `off`: nothing is recorded or checked, and the rule below is not injected.
+
+**The citation rule.** At every session start (including after `/compact`, a resume or a fork) and in every subagent, the hook adds `hooks/references/citation-rule.md` to Claude's context: every factual claim in an output carries its source (a link, a `path:line`, a ticket, or the query or command), and a source is cited only after it was opened in this session. No skill file had to change.
+
+**Known gaps.** A source opened before the plugin loaded, in the session a fork or resume came from, or by a call whose output was cut before the reference is reported as unverified: open it again. A body passed as `--body-file "$VAR"` cannot be read before the command runs and is not checked. A claim with no reference at all is covered only by the rule, and whether a source supports the claim is not judged. This is why the guard starts in `warn` mode: switch to `block` once the warnings you see are the right ones.
 
 ### Waiting notification hook
 

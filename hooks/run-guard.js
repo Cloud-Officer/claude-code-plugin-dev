@@ -2,6 +2,7 @@
 'use strict'
 
 const { runHook, deny } = require('./lib/hook-io.js')
+const { stripHeredocs } = require('./lib/heredoc.js')
 const path = require('node:path')
 const fs = require('node:fs')
 
@@ -24,44 +25,6 @@ const GRADLE_INFO = new Set(['--stop', '--status', '--version', '-v', '--help', 
 const INFO_FLAGS = new Set(['--version', '--help', '-V', '-h'])
 const FILTER_FLAG = /^(?:--filter|--tests|--only|--grep|--testNamePattern|--test-name-pattern|-only-testing|-t|-k|-run|-e|-n|-R)(?:$|[=:])/
 const TARGET = /(?:\.[A-Za-z]{1,6}(?::\d+)?$)|::|:\d+$/
-
-function stripHeredocs(command) {
-  const out = []
-  const pending = []
-  let quote = null
-
-  for (const line of command.split('\n')) {
-    if (pending.length) {
-      const { word, strip } = pending[0]
-      if ((strip ? line.replace(/^\t+/, '') : line) === word) pending.shift()
-      continue
-    }
-
-    out.push(line)
-
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i]
-      if (quote) {
-        if (c === '\\' && quote === '"') i++
-        else if (c === quote) quote = null
-      } else if (c === '\\') {
-        i++
-      } else if (c === "'" || c === '"') {
-        quote = c
-      } else if (c === '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
-        const m = /^<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([\w.-]+))/.exec(line.slice(i))
-        if (m) {
-          pending.push({ strip: m[1] === '-', word: m[2] ?? m[3] ?? m[4] })
-          i += m[0].length - 1
-        }
-      } else if (c === '<' && line.startsWith('<<<', i)) {
-        i += 2
-      }
-    }
-  }
-
-  return out.join('\n')
-}
 
 function lex(command) {
   const src = stripHeredocs(command)
@@ -398,4 +361,4 @@ if (require.main === module) {
   runHook(decide)
 }
 
-module.exports = { decide, problems, runners, parse, stripHeredocs, hasTimeoutBinary }
+module.exports = { decide, problems, runners, parse, hasTimeoutBinary }
