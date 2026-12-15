@@ -1,7 +1,7 @@
 ---
 name: create-pr
 description: Create, open, submit, or prepare a pull request (PR). Generates the commit message, PR title, and PR body, opens the PR, then returns the repo to its default branch. Use when the user wants to create a PR, open a PR, submit a PR, make a PR, push a PR, send a PR, generate PR content, prepare a pull request, or fill a PR template from code changes. Use it for every pull request instead of running git push and gh pr create by hand.
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(diff:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(open:*), Bash(sed 's@^refs/remotes/origin/@@'), Bash(sort:*), Bash(tail:*), Bash(tee:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Bash(xcrun:*), Read, Glob, Skill, mcp__github__*, mcp__plugin_co-dev_github__*
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(date:*), Bash(diff:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(mkdir:*), Bash(open:*), Bash(sed 's@^refs/remotes/origin/@@'), Bash(sort:*), Bash(tail:*), Bash(tee:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Bash(xcrun:*), Bash(*/skills/create-pr/scripts/secret-gate.js*), Read, Glob, Skill, AskUserQuestion, mcp__github__*, mcp__plugin_co-dev_github__*
 ---
 
 # Create Pull Request
@@ -115,12 +115,32 @@ After printing this block, continue immediately with Step 3 — do not stop here
 
 If there are unstaged or staged-but-uncommitted changes, commit them now using the commit message from Step 2. If the working tree is already clean, skip this step.
 
+Stage everything, then check what was staged before committing:
+
 ```bash
 git add -A
+"${CLAUDE_PLUGIN_ROOT}/skills/create-pr/scripts/secret-gate.js" --staged
+```
+
+Commit only when the gate exits 0. Exit 1 means it found a sensitive file or a secret on an added line: follow **Secret gate findings** below before committing. Exit 2 means it could not run: report its error and stop.
+
+```bash
 git diff --cached --quiet || git commit -F - <<'COMMIT_MSG_EOF'
 <commit message from Step 2>
 COMMIT_MSG_EOF
 ```
+
+### Secret gate findings
+
+The gate prints JSON: `files` lists staged paths whose name is sensitive (`.env` and `.env.*` other than `.env.example`, `.env.sample` and `.env.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, private SSH keys, `*.tfstate*`, `credentials.json`, `.claude/settings.local.json`), and `secrets` lists each added line that holds a key, token, private key block or literal password, with its file, line, rule and a value redacted to its first and last 4 characters. It never reports `.envrc`, which holds this repo's `GITHUB_TOKEN` on purpose. Never read the flagged lines or files yourself, and never print a value beyond what the gate printed.
+
+On a hit, unstage nothing on your own: stop, show the findings as the gate printed them, and ask the user with `AskUserQuestion`, once per run for all findings, which of these to do:
+
+- **Remove** — take the file out of the commit (`git rm --cached -- <file>`), or delete the value from the line and stage the file again.
+- **Add to `.gitignore`** — append the path to `.gitignore`, `git rm --cached -- <file>`, and stage `.gitignore`.
+- **Proceed** — commit as staged. Ask for a one-line reason; it is never written into the commit message or the PR body, only into this run's final report.
+
+After **Remove** or **Add to `.gitignore`**, run the gate again and commit once it exits 0. After **Proceed**, commit, and do not ask again in Step 4 about the findings the user let through.
 
 The message arrives on stdin through a quoted heredoc, never as a double-quoted `-m` argument: inside double quotes a backtick is command substitution and a literal `"` ends the argument, and generated text routinely carries both. The quoted delimiter (`<<'...'`) suppresses all expansion, so the message body needs no escaping of any kind.
 
@@ -136,7 +156,16 @@ for c in $(git rev-list "origin/$DEFAULT_BRANCH..HEAD"); do git cat-file commit 
 
 If any `UNSIGNED` line prints, stop: do not push. Report the unsigned commits and ask the user to unlock their signing agent (for example 1Password), then re-sign them with `git rebase --exec 'git commit --amend --no-edit -S' "origin/$DEFAULT_BRANCH"` and run this check again. Never bypass signing (`--no-gpg-sign`, `-c commit.gpgsign=false`) to get a commit through. The check reads the commit object for a signature header rather than using `%G?`, which reports `E` for valid SSH signatures when no `gpg.ssh.allowedSignersFile` is configured.
 
-When the check prints nothing, push:
+Then check every commit the push would send, including those a caller such as `work-issue` made before invoking this skill:
+
+```bash
+DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')
+"${CLAUDE_PLUGIN_ROOT}/skills/create-pr/scripts/secret-gate.js" --range "origin/$DEFAULT_BRANCH..HEAD"
+```
+
+It checks each commit on its own, so a secret added and then removed on the branch is still reported: the push would publish it. Exit 0 lets the push go ahead and exit 2 stops the run with its error. On exit 1, ask as in **Secret gate findings** (Step 3), leaving out findings the user already let through this run; a **Remove** or **Add to `.gitignore`** here must take the file or value out of the commit that added it (amend or rebase the unpushed branch), because a later commit that deletes it still pushes it.
+
+When both checks pass, push:
 
 ```bash
 git push -u origin "$CURRENT_BRANCH"
@@ -297,6 +326,7 @@ If the section is required, write a paragraph explaining the breaking changes, c
 
 - Run from the repo whose changes you are PR-ing (see "Run from the target repo's directory" above) — `gh`/`git push` use the `GITHUB_TOKEN` direnv loads for the current directory, so the wrong directory means the wrong token
 - NEVER add "Generated with Claude Code" or similar signatures to commit messages or PR body
+- Never commit or push past a `secret-gate.js` finding without the user's answer (Step 3 and Step 4); a proceed reason stays out of the commit and the PR
 - NO emojis unless explicitly requested
 - Before generating PR content, ensure the `run-linters` skill has been executed to verify code quality — once; when it already passed and no file changed since, do not run it again, and never run the linters or the test suite again after the PR is open (CI does)
 - After pushing, watch CI **in the background** (Step 6), unless the caller passed the caller-watches-CI argument — read status with the Actions runs REST API (`actions/runs?head_sha=…` → `/jobs`), not `gh pr checks` (the fine-grained PAT can't read check runs). Run the poll with `run_in_background: true` so the session is not blocked, and bound it so it also exits when no run exists for the SHA; then triage when it reports — the PR is not done while a required check is red. Xcode Cloud results don't appear in `actions/runs` — use the `appstore` skill for those.
