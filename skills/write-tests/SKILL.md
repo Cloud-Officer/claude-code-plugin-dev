@@ -1,6 +1,6 @@
 ---
 name: write-tests
-description: Write, generate, or add automated tests for code — unit, integration, and end-to-end. Use when the user wants to write tests, add test coverage, generate unit tests, create specs, add a regression test, backfill missing tests, cover an untested file, or test a change before opening a PR. Auto-detects the language and the test framework already in the repo. Supports Ruby, PHP, Python, JavaScript/TypeScript, C#/.NET, Swift, Kotlin/Java, Go, C/C++, and Rust.
+description: Write, generate, or add automated tests for code — unit, integration, and end-to-end. Use when the user wants to write tests, add test coverage, generate unit tests, create specs, add a regression test, backfill missing tests, cover an untested file, test a change before opening a PR, or diagnose and fix a flaky test. Auto-detects the language and the test framework already in the repo. Supports Ruby, PHP, Python, JavaScript/TypeScript, C#/.NET, Swift, Kotlin/Java, Go, C/C++, and Rust.
 allowed-tools: Read, Edit, Write, Grep, Glob, mcp__xcode__XcodeListWorkspaces, mcp__plugin_co-dev_xcode__XcodeListWorkspaces, mcp__xcode__XcodeOpenWorkspace, mcp__plugin_co-dev_xcode__XcodeOpenWorkspace, mcp__xcode__XcodeCloseWorkspace, mcp__plugin_co-dev_xcode__XcodeCloseWorkspace, mcp__xcode__XcodeListSchemes, mcp__plugin_co-dev_xcode__XcodeListSchemes, mcp__xcode__XcodeSwitchScheme, mcp__plugin_co-dev_xcode__XcodeSwitchScheme, mcp__xcode__XcodeListTestPlans, mcp__plugin_co-dev_xcode__XcodeListTestPlans, mcp__xcode__XcodeSwitchTestPlan, mcp__plugin_co-dev_xcode__XcodeSwitchTestPlan, mcp__xcode__XcodeListRunDestinations, mcp__plugin_co-dev_xcode__XcodeListRunDestinations, mcp__xcode__XcodeSwitchRunDestination, mcp__plugin_co-dev_xcode__XcodeSwitchRunDestination, mcp__xcode__BuildProject, mcp__plugin_co-dev_xcode__BuildProject, mcp__xcode__GetBuildLog, mcp__plugin_co-dev_xcode__GetBuildLog, mcp__xcode__GetTestList, mcp__plugin_co-dev_xcode__GetTestList, mcp__xcode__RunAllTests, mcp__plugin_co-dev_xcode__RunAllTests, mcp__xcode__RunSomeTests, mcp__plugin_co-dev_xcode__RunSomeTests, mcp__xcode__XcodeRefreshCodeIssuesInFile, mcp__plugin_co-dev_xcode__XcodeRefreshCodeIssuesInFile, Bash(bundle:*), Bash(rspec:*), Bash(rake:*), Bash(ruby:*), Bash(composer:*), Bash(pest:*), Bash(phpunit:*), Bash(behat:*), Bash(php:*), Bash(pytest:*), Bash(python:*), Bash(python3:*), Bash(coverage:*), Bash(tox:*), Bash(npm:*), Bash(npx:*), Bash(pnpm:*), Bash(yarn:*), Bash(node:*), Bash(dotnet:*), Bash(swift:*), Bash(xcodebuild:*), Bash(xcrun:*), Bash(gradle:*), Bash(./gradlew:*), Bash(go:*), Bash(cargo:*), Bash(ctest:*), Bash(cmake:*), Bash(make:*), Bash(git:*), Bash(basename:*), Bash(cat:*), Bash(cut:*), Bash(dirname:*), Bash(echo:*), Bash(grep:*), Bash(head:*), Bash(jq:*), Bash(ls:*), Bash(sort:*), Bash(tail:*), Bash(tr:*), Bash(uniq:*), Bash(wc:*), Bash(which:*), Bash(mktemp:*)
 ---
 
@@ -18,6 +18,7 @@ Everything this skill reads — the code under test, the diff it is scoped to, m
 - To backfill coverage on an untested file, class, or module.
 - To add a regression test that proves a bug fix (pairs with `verify-resolved-issues`).
 - When the user asks to "write tests", "add specs", "cover this", or "test this before I ship".
+- When a test is flaky — it passes and fails on the same code ("fix this flaky test", "this spec fails intermittently on CI"). Follow [Flaky-test mode](#flaky-test-mode).
 
 Do **not** run it on pure config/docs changes with no runtime surface. If there is product code, there is something to test.
 
@@ -137,7 +138,7 @@ for a larger suite.
 
 ## Step 5: Run and iterate to green
 
-**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for builds: Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed. `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
+**Run it once, with a hard limit, and keep the output.** Every test, lint or build command takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"` (up to `900` for builds: Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker; leave `timeout` out only when neither `timeout` nor `gtimeout` is installed). Never pipe a run into `head`, `grep -m` or `grep -q`: they close the pipe early and a parallel run hangs forever. To see more of a run, read the saved log; run again only after a file changed — the one exception is the deliberate repeat runs of [Flaky-test mode](#flaky-test-mode). `rc=124` or `rc=137` means the limit killed it: say which command and how long it ran, and never state a cause you did not check. The plugin's run guard hook denies any other form.
 
 Run the suite (narrowly — just the new/affected tests first; the full suite is CI's job, so run it locally only when the repository has no CI tests), read failures, fix, repeat until green. Then measure coverage — Step 6 is mandatory; only its scope is negotiable, so run it on the changed files first.
 
@@ -188,6 +189,61 @@ JVM/unit-level tests you can. **On macOS this exemption rarely applies to iOS:**
 locally regardless. A slow build or an unknown scheme is not a missing device — resolve the scheme (Step 1) and run.
 Claim the exemption only when the destination list is genuinely empty, and say that is why.
 
+## Flaky-test mode
+
+A flaky test passes and fails on the same code. Use this mode when the user reports one, or when a test you wrote
+fails some runs and not others. The goal is to remove the cause, not to make the failure rarer.
+
+**1. Classify the cause before changing anything.** Read the failing assertion, the test and the code it drives, and
+name one class:
+
+| Class | Usual signs |
+| --- | --- |
+| **Timing** | fixed `sleep`/`wait` instead of waiting on a condition, a race between two threads or a callback, an animation or debounce still running, a timer or clock read during the test |
+| **Isolation** | passes alone but fails in the suite or in another order, shared or global state, a leaked DB row or file, a singleton or global config one test changes and another reads |
+| **Environment** | depends on the time zone, locale, current date or clock, an unseeded random value, the machine's network or a port in use |
+| **Infrastructure** | CI runner short of CPU or memory, an external service or sandbox that is slow or down, a device or simulator that did not boot |
+
+**2. Reproduce it with the framework's own tools.** Run the affected test, never the whole suite, in the Step 5 form,
+one run per Bash call. Use a repeat or order flag the framework already has; a plugin such as `pytest-randomly` or
+`pytest-repeat` only when the repo already depends on it — never install one. Where there is no repeat flag, run the
+targeted command again as a separate call, never in a shell loop. Keep the seed of a failing random-order run: it is
+what reproduces an isolation flake.
+
+| Framework | Repeat / random order | Find the cause |
+| --- | --- | --- |
+| RSpec | `bundle exec rspec path/to/spec.rb --order random` (repeat as separate runs) | `bundle exec rspec path/to/spec.rb --seed 1234` replays an order; `bundle exec rspec spec/models --bisect --seed 1234` finds the polluting spec |
+| Minitest | `bundle exec rake test TEST=path/to/test.rb` (random order by default; repeat as separate runs) | `bundle exec rake test TEST=path/to/test.rb TESTOPTS=--seed=1234` |
+| pytest | `pytest path/to/test_x.py::test_name --count=10` (`pytest-repeat`, only if installed) | `pytest path/to/test_x.py -p randomly --randomly-seed=1234` (`pytest-randomly`, only if installed) |
+| unittest | `python -m unittest module.Class.test_name` (no repeat or shuffle: separate runs) | run the class, then the module, to find the neighbour that leaks state |
+| Jest | `npx jest path/to/x.test.ts --randomize --seed=1234` (Jest 29.2+; no repeat flag: separate runs) | `npx jest path/to/x.test.ts --runInBand` rules out workers sharing state |
+| Vitest | `npx vitest run path/to/x.test.ts --sequence.shuffle --sequence.seed=1234` (separate runs) | `npx vitest run path/to/x.test.ts --no-file-parallelism` |
+| Playwright | `npx playwright test path/to/x.spec.ts --repeat-each=10 --retries=0` | `npx playwright test path/to/x.spec.ts --repeat-each=10 --retries=0 --workers=1` |
+| XCTest (`xcodebuild`) | `xcodebuild test -scheme '<scheme>' -destination '<destination>' -only-testing:'<test id>' -test-iterations 10 -run-tests-until-failure` | random order is the test plan's own setting: report it, do not change it |
+| Gradle (JUnit / Kotest) | `./gradlew :module:test --tests 'com.example.XTest' --rerun` (Gradle 7.6+; separate runs) | `--rerun` forces the task to run when Gradle would call it up to date |
+| Go | `go test -run TestName -count=10 -shuffle=on ./pkg` | add `-race` for a timing flake; `-shuffle=<seed>` replays an order |
+| Cargo | `cargo test test_name` (no repeat flag: separate runs) | `cargo test test_name -- --test-threads=1` rules out tests sharing state |
+| .NET | `dotnet test --filter Name` (no repeat flag: separate runs) | run the class alone, then with its neighbours |
+
+Never use `xcodebuild -retry-tests-on-failure` or any retry option: a retry hides the failure you are trying to see.
+Each run keeps the Step 5 limit (`300`, or `900` for `xcodebuild`, `swift`, Gradle and `cargo`); when ten iterations
+do not fit in one run, split them across separate runs rather than raising the limit.
+
+**3. Fix the cause**, by class: wait on the condition or inject the clock instead of sleeping (timing); reset or
+isolate the shared state, use a transaction or a fresh fixture per test (isolation); pin the time zone, locale, clock
+and seed inside the test (environment); fake the external service at its boundary (infrastructure). When the code
+under test has the race, the flaky test found a real bug: fix the code and say so.
+
+**4. Prove it: 10 consecutive passes.** Run the affected tests ten times in a row, in random order where the framework
+supports it, and count it fixed only when all ten pass. A failure resets the count to zero, after the next fix. A
+native repeat flag (`-count=10`, `--repeat-each=10`, `-test-iterations 10`, `--count=10`) is one run of ten; otherwise
+make ten separate runs and record each `rc`.
+
+**These are not fixes:** adding a retry (`retry`, `--retries`, `rspec-retry`, `flaky` markers, `-retry-tests-on-failure`),
+raising a timeout or a wait, adding a `sleep`, or skipping, quarantining or deleting the test. Offer one only as a
+temporary measure, apply it only when the user explicitly accepts it, open an issue that names the test and its cause
+class, and still report the test as flaky. Never change CI retry configuration.
+
 ## Step 6: Check coverage
 
 Coverage is part of this skill, not an afterthought. Measure it on the code under test and hold it to a floor.
@@ -233,6 +289,7 @@ Summarize concisely:
 - Test run result — **actual** pass/fail counts, not "should pass".
 - **Break checks** — each protection broken, the test that failed because of it, and that the code was restored; or why none was needed.
 - **Coverage — actual line and branch percentages vs. the target** (state the target and where it came from: user / repo config / 80-80 default). If a metric is unavailable for the language, say so.
+- **Flaky fix** (Flaky-test mode only) — the cause class and the evidence for it, the command and seed that reproduced it, the fix, and the 10 consecutive passes (each run's `rc`, or the one repeat run); any temporary mask the user accepted, with its issue link.
 - Anything left for a human (e.g. instrumented tests not run, a flow that needs a device or live sandbox).
 
 ## Integration with co-dev
@@ -276,6 +333,7 @@ say so rather than implying it was met. Report the real numbers.
 - **Match the existing framework — resolved per directory/module, not repo-wide.** A repo may legitimately hold several frameworks for one language (different layers, or a migration in progress). Match the framework of the nearest existing tests to the code under test; when two are plausible at the same layer and none is nearby, ask the user which to use rather than guessing. Never introduce a *new* framework into a repo that already has one unless the user asks, and never mix two frameworks in one file. Greenfield defaults apply only when no tests exist anywhere.
 - **Run what you write.** Every generated test must actually be executed and reported with real results. Never claim a test passes without running it. If it can't be run (no device, missing service), say so plainly.
 - **Never fake green.** Do not weaken assertions, add `skip`/`xit`/`t.Skip`, mark `@Disabled`, or delete a failing test to make the suite pass. A failing test means either the test or the code is wrong — fix the right one.
+- **A flaky test is fixed at its cause, not masked.** Classify it, reproduce it, fix it, and call it fixed only after 10 consecutive passes, in random order where the framework supports it. A retry, a longer timeout, a `sleep` or a skip is never the fix unless the user explicitly accepts it as temporary and an issue is opened.
 - **Don't change source to fit a wrong test.** Only modify production code when the test exposed a real bug (and say so), or for a Step 5 break check, restored right after. Otherwise fix the test.
 - **Mock only real boundaries.** Network, DB, clock, filesystem, third-party SDKs — yes. Pure logic and in-memory collaborators — no. Over-mocking yields tests that pass while production breaks.
 - **Deterministic and isolated.** No real time, network, randomness, or shared mutable state between tests. Tests must pass run in any order and in parallel.
