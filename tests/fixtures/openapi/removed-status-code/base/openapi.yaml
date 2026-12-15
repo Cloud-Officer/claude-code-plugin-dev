@@ -1,0 +1,13 @@
+openapi: 3.0.3
+info:
+  title: Pets
+  version: 1.0.0
+paths:
+  /pets:
+    post:
+      operationId: createPet
+      responses:
+        '200':
+          description: Already exists
+        '201':
+          description: Created
