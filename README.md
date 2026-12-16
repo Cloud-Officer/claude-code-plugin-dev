@@ -159,6 +159,9 @@ brew install libpq mysql-client mongosh redis # psql, mysql, mongosh, redis-cli
 brew link --force libpq mysql-client # both are keg-only; this puts psql and mysql on PATH
 ```
 
+A MySQL server whose user still uses `mysql_native_password` rejects the current `mysql-client` (9.x and later).
+For those, also run `brew install mysql@8.4`: `query-db` and `analyze-db` use its client whenever it is installed.
+
 `sqlite3` and `curl` (used for Elasticsearch) ship with macOS; `bq` comes with `gcloud-cli` above.
 
 The bundled `xcode` MCP server needs **Xcode 27 or later** and one extra toggle — see
