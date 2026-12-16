@@ -104,8 +104,14 @@ Ask which project to use rather than guessing when several are open and the requ
 2. On failure, `GetBuildLog` with `severity: "error"` for the errors alone; widen to `"warning"` only when asked. Narrow
    a noisy log with `glob` (matches issue paths) or `pattern` (matches messages).
 3. Fix the source with `Read`/`Edit`, then `XcodeRefreshCodeIssuesInFile` on the file you touched for its current
-   diagnostics without a full rebuild.
+   diagnostics without a full rebuild. When the errors are about `Sendable`, actor isolation, `@MainActor` or data
+   races, read `${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swift-concurrency.md` first and fix by its numbered rules
+   rather than silencing the compiler.
 4. Rebuild. Repeat until clean, and report the remaining warnings rather than hiding them.
+
+An in-place upgrade to Swift 6 language mode (or to complete strict-concurrency checking) runs through this loop, one
+module at a time from the modules with no dependencies, following rule SWC-14 of that file. `migrate-code` handles
+ports into new files, not in-place upgrades.
 
 ## Test
 

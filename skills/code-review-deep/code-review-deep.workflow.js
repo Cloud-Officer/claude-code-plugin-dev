@@ -39,6 +39,20 @@ function cleanBaseRef(raw) {
 
 const baseRef = cleanBaseRef(input.baseRef)
 
+function cleanRulesDir(raw) {
+  const dir = String(raw ?? '').trim().replace(/[\\/]+$/, '')
+  if (!dir) return ''
+  const absolute = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir)
+  const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(dir) && !/(^|[\\/])\.\.([\\/]|$)/.test(dir)
+  if (!absolute || !safe || !/[\\/]skills[\\/]xcode[\\/]references$/.test(dir)) {
+    log('swiftRulesDir is not an absolute path to skills/xcode/references — ignoring it, so the Swift rules are not used.')
+    return ''
+  }
+  return dir
+}
+
+const swiftRulesDir = cleanRulesDir(input.swiftRulesDir)
+
 // Thresholds must sit on the validator's 0/25/50/75/100 anchors.
 const SEV_THRESHOLDS = { critical: 25, high: 50, medium: 50, low: 50, info: 75 }
 
@@ -241,6 +255,7 @@ const P1_STACK = P1_DATA_CLAUSE + [
   '- hasAgentArtifacts: Claude Code plugin / agent artifacts present — any of plugin.json, .claude-plugin/, commands/*.md, skills/*/SKILL.md, agents/*.md, hooks/, or .mcp.json.',
   '- hasLLMPrompts: LLM prompts embedded in application code — calls to an LLM SDK (anthropic, @anthropic-ai/sdk, openai, google-generativeai/genai, cohere, langchain, llamaindex, AWS Bedrock / Vertex LLM APIs), inline system-prompt strings, or prompt-template files.',
   '- hasOpenAPISpecs: an OpenAPI or Swagger spec is present — openapi*/swagger* .yaml/.yml/.json files, or any YAML/JSON file with a top-level `openapi:` or `swagger:` key.',
+  '- hasSwift: Swift source files (.swift) are present outside vendored code (Pods/, Carthage/, .build/, SourcePackages/).',
 ].join('\n')
 
 const P1_CONFIGS = P1_DATA_CLAUSE + [
@@ -692,18 +707,42 @@ const A_API_COMPAT = {
   ].join('\n'),
 }
 
+const A_SWIFT = {
+  key: 'swift', idPrefix: 'CONC',
+  subPrefixes: 'CONC (Swift concurrency), SWIFTUI (SwiftUI)',
+  prompt: [
+    'Swift concurrency and SwiftUI review (only because Swift sources were detected). The two rule files named below are your',
+    'checklist: read both with the Read tool before reviewing, and skip the SwiftUI file\'s rules when the code has no SwiftUI.',
+    'First find the Swift language mode and deployment target (SWIFT_VERSION, SWIFT_STRICT_CONCURRENCY and *_DEPLOYMENT_TARGET in',
+    'project.pbxproj or xcconfig files; swift-tools-version, swiftLanguageModes and platforms in Package.swift), then apply each',
+    'rule as its text says. Report only rules the code breaks, at a reachable file:line; never report what the compiler already',
+    'rejects in the target\'s language mode. Set each finding\'s `rule` field to the rule number (e.g. SWC-04 or SUI-02), start',
+    'its description with that number, and use the rule\'s default severity unless the rule says to raise or lower it.',
+    'Accessibility and localization belong to the i18n-ml agent: do not report them here.',
+  ].join('\n'),
+}
+
+function swiftAgent(rulesDir) {
+  const sep = rulesDir.includes('/') ? '/' : '\\'
+  const files = ['swift-concurrency.md', 'swiftui.md'].map(f => rulesDir + sep + f).join(' and ')
+  return { ...A_SWIFT, prompt: A_SWIFT.prompt + '\nRule files: ' + files }
+}
+
 const DEPS_HANDOFF = 'OpenAPI / Swagger spec differences belong to the api-compat agent in this run: do not report them here.'
+const SWIFT_HANDOFF = 'Swift concurrency belongs to the swift agent in this run: do not report Swift or SwiftUI findings here.'
 
 const CORE_AGENTS = [A_SECURITY, A_QUALITY, A_BUGS, A_TESTING, A_DEPS, A_REPO_CI, A_DOCS, A_CONSISTENCY]
 
-function selectAgents(stack, ref) {
+function selectAgents(stack, ref, rulesDir = '') {
   const conditional = []
-  if (stack.hasBackend) conditional.push(A_BACKEND)
+  const swift = Boolean(stack.hasSwift && rulesDir)
+  if (stack.hasBackend) conditional.push(swift ? { ...A_BACKEND, prompt: A_BACKEND.prompt + '\n' + SWIFT_HANDOFF } : A_BACKEND)
   if (stack.hasIaC || stack.hasRegulatedData) conditional.push(A_INFRA)
   if (stack.hasUI || stack.hasML) conditional.push(A_LOCALE_ML)
   if (stack.hasAgentArtifacts || stack.hasLLMPrompts) conditional.push(A_PROMPTS)
   const apiCompat = Boolean(stack.hasOpenAPISpecs && ref)
   if (apiCompat) conditional.push(A_API_COMPAT)
+  if (swift) conditional.push(swiftAgent(rulesDir))
   const core = apiCompat
     ? CORE_AGENTS.map(a => a === A_DEPS ? { ...A_DEPS, prompt: A_DEPS.prompt + '\n' + DEPS_HANDOFF } : a)
     : CORE_AGENTS
@@ -800,8 +839,9 @@ const STACK_SCHEMA = {
     hasAgentArtifacts: { type: 'boolean' },
     hasLLMPrompts: { type: 'boolean' },
     hasOpenAPISpecs: { type: 'boolean' },
+    hasSwift: { type: 'boolean' },
   },
-  required: ['languages', 'platforms', 'hasBackend', 'hasIaC', 'hasRegulatedData', 'hasUI', 'hasML', 'hasAgentArtifacts', 'hasLLMPrompts', 'hasOpenAPISpecs'],
+  required: ['languages', 'platforms', 'hasBackend', 'hasIaC', 'hasRegulatedData', 'hasUI', 'hasML', 'hasAgentArtifacts', 'hasLLMPrompts', 'hasOpenAPISpecs', 'hasSwift'],
 }
 
 const PATH_LIST = { type: 'array', items: { type: 'string' } }
@@ -934,8 +974,10 @@ const structure = scan[2] || {}
 if (!scan[1]) log('WARNING: configs scout returned nothing; phase1.configs is empty.')
 if (!scan[2]) log('WARNING: structure scout returned nothing; phase1.structure is empty.')
 
-const selected = selectAgents(stack, baseRef)
+const selected = selectAgents(stack, baseRef, swiftRulesDir)
 if (stack.hasOpenAPISpecs && !baseRef) log('API specs found but no base ref was given — the api-compat check is skipped.')
+const swiftMissing = Boolean(stack.hasSwift && !swiftRulesDir)
+if (swiftMissing) log('Swift sources found but no valid swiftRulesDir was given — the swift agent did not run.')
 const phase1Block = buildPhase1Block(stack, configs, structure)
 log('Phase 1 done. Running ' + selected.length + ' analysis agents: ' + selected.map(a => a.key).join(', '))
 
@@ -981,7 +1023,7 @@ const positives = []
 const counts = {}
 let deduped_count = 0
 const succeededKeys = new Set(reviewed.filter(Boolean).filter(i => i.review).map(i => i.agentDef.key))
-const agents_failed = selected.map(a => a.key).filter(k => !succeededKeys.has(k))
+const agents_failed = selected.map(a => a.key).filter(k => !succeededKeys.has(k)).concat(swiftMissing ? ['swift'] : [])
 if (agents_failed.length) log('WARNING: agents failed or returned nothing — their areas were NOT reviewed: ' + agents_failed.join(', '))
 for (const item of reviewed.filter(Boolean)) {
   const { agentDef, review, verdicts } = item

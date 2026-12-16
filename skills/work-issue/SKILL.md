@@ -132,6 +132,7 @@ Workflow({
     maxParallel: <MAX_PARALLEL>,
     maxLanes: <MAX_LANES>,          // optional, P1 step 3; defaults to maxParallel
     testRules: "<TEST_RULES>",      // optional, P1 step 2
+    swiftRulesDir: "${CLAUDE_PLUGIN_ROOT}/skills/xcode/references",   // read by agents that write Swift
     proofBuild: "<PROOF_BUILD>",    // optional, P1 step 4
     issues: [ { ref: "123", tracker: "github" }, { ref: "124", tracker: "github" } ]   // tracker: exactly "github" or "jira", lowercase — the workflow tests it with === 'jira'
   }
@@ -496,6 +497,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
    - **Before changing behaviour reported as a bug,** run `git log -S '<key line>'` on the code involved and read the commit that introduced it. When that behaviour was deliberate, ask the user with `AskUserQuestion` before changing it; in a batch, return `success:false` with `needs_input`
    - **When the code must depart from the recorded design:** a minor, easy-to-undo change goes under **Differences from plan** and **AI calls**, and you carry on. A change of approach, or one that turns an Impact line from `none` into something, goes back to step 6c: update the record, and ask when it needs a human decision
    - If Figma design context was extracted in step 2, use it to match the design (spacing, colors, typography, component structure)
+   - Writing Swift: follow the numbered rules in `${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swift-concurrency.md` (async, actors, tasks) and `swiftui.md` (SwiftUI views); cite a rule number under **AI calls** when a choice follows one
    - **Use the `code-standards` skill for authoring standards.** It owns comment discipline (default none, hard cap one line), what earns a comment, and why rationale goes in the PR body instead — this step does not restate them
    - Sweep your own diff before moving on, per that skill, new untracked files and earlier commits included: `git add -N . && git diff -U0 "origin/$DEFAULT_BRANCH" -- . | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` — every added comment line must pass its one-line test or be deleted
    - Implement incrementally without pausing for approval between changes. Make silently only the choices that need no review and list them under **AI calls** in the change record; ask anything a person should review straight away (see `## Asking the user`)

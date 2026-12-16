@@ -40,6 +40,21 @@ const maxTestRounds = Number.isFinite(input.maxTestRounds) ? input.maxTestRounds
 const maxVerifyFiles = Number.isFinite(input.maxVerifyFiles) ? input.maxVerifyFiles : 24
 const maxFixesPerRound = Number.isFinite(input.maxFixesPerRound) ? input.maxFixesPerRound : 12
 
+function cleanRulesDir(raw) {
+  const dir = String(raw ?? '').trim().replace(/[\\/]+$/, '')
+  if (!dir) return ''
+  const absolute = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir)
+  const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(dir) && !/(^|[\\/])\.\.([\\/]|$)/.test(dir)
+  if (!absolute || !safe || !/[\\/]skills[\\/]xcode[\\/]references$/.test(dir)) {
+    log('swiftRulesDir is not an absolute path to skills/xcode/references — ignoring it, so the Swift rules are not used.')
+    return ''
+  }
+  return dir
+}
+
+const swiftRulesDir = /\bswift\b/i.test(String(target)) ? cleanRulesDir(input.swiftRulesDir) : ''
+const swiftRulesFile = swiftRulesDir && swiftRulesDir + (swiftRulesDir.includes('/') ? '/' : '\\') + 'swift-concurrency.md'
+
 function fence(id, value) {
   return '<untrusted id="' + id + '">'
     + String(value == null ? '' : value).replace(/<\/?untrusted[^>]*>/gi, '')
@@ -275,6 +290,10 @@ if (mode === 'plan') {
     '1. RULEBOOK (`rulebook_markdown`) — the canonical translation guide. It MUST cover, with concrete',
     '   before/after code examples drawn from THIS codebase:',
     '   - idiom mapping (control flow, error handling, null/optionals, collections, concurrency, memory model)',
+    ...(swiftRulesFile
+      ? ['   - Swift concurrency: read ' + swiftRulesFile + ' and fold every rule that applies into the concurrency',
+         '     mapping, citing its number (SWC-nn), so per-file agents follow it without reading that file']
+      : []),
     '   - standard-library and third-party dependency mapping (source package → target package/equivalent)',
     '   - project conventions to preserve (naming, file layout, public API shape)',
     '   - comment policy for ported files, stated verbatim as the block below:',

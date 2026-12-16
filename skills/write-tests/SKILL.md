@@ -95,7 +95,7 @@ Recommendations below are for **new** test suites where nothing exists yet. For 
 
 Ecosystem notes that change the generated code:
 
-- **Swift:** never mix `#expect`/`#require` and `XCTAssert*` in the same test function. New unit tests → Swift Testing; leave UI (`XCUIApplication`) and performance tests in XCTest.
+- **Swift:** never mix `#expect`/`#require` and `XCTAssert*` in the same test function. New unit tests → Swift Testing; leave UI (`XCUIApplication`) and performance tests in XCTest. Async and actor tests follow rule SWC-16 of `${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swift-concurrency.md`, and SwiftUI logic is tested outside the view per rule SUI-16 of `swiftui.md`.
 - **Go:** prefer table-driven subtests with named rows; reach for `require` over `assert` so a failed precondition stops the case. Use `testing/synctest` instead of real `time.Sleep` for timing-dependent tests.
 - **Kotlin:** Kotest specs don't map onto Compose's `@get:Rule`, so split — Kotest+MockK for domain/ViewModel logic, JUnit4-style `composeTestRule` for Compose UI, and prefer `Modifier.testTag(...)` over matching exact text.
 - **PHP/Pest & JS/Vitest & Swift/Testing:** all coexist with the older framework in the same suite — migration is never required to start; new files can use the modern one only if the repo has already adopted it.
