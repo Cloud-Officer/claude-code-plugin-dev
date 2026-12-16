@@ -111,6 +111,7 @@ Workflow({
   args: {
     scope: "<the user-provided scope, or 'the whole repository'>",
     baseRef: "<BASE_REF, or omit when there is none>",
+    swiftRulesDir: "${CLAUDE_PLUGIN_ROOT}/skills/xcode/references",
     repoContext: {
       team_profile: "<solo|small|medium|large>",
       active_authors: <ACTIVE_AUTHORS>,
@@ -128,7 +129,7 @@ Workflow({
 | Phase | Agents | Purpose |
 | ----- | ------ | ------- |
 | Scan | 3 parallel `Explore` | Tech stack (+ applicability booleans), config inventory, structure — this map is passed into every Phase 2 prompt, so agents navigate from it instead of re-deriving it |
-| Analyze | 8–13 parallel `general-purpose` | Core agents always run (security, quality, bugs, testing, deps, repo-ci, docs, consistency); backend / infra-compliance / i18n-ml (i18n + accessibility) / prompt-artifacts run only when Phase 1 flags them; api-compat runs only when Phase 1 finds OpenAPI/Swagger specs and a `baseRef` was passed. It uses `oasdiff` when it is installed and compares the specs by hand otherwise, resolving `$ref` split files in YAML and JSON |
+| Analyze | 8–14 parallel `general-purpose` | Core agents always run (security, quality, bugs, testing, deps, repo-ci, docs, consistency); backend / infra-compliance / i18n-ml (i18n + accessibility) / prompt-artifacts run only when Phase 1 flags them; swift runs when Phase 1 finds Swift sources and checks them against the numbered rules in `${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swift-concurrency.md` and `swiftui.md`, citing the rule number in each finding's `rule` field; api-compat runs only when Phase 1 finds OpenAPI/Swagger specs and a `baseRef` was passed. It uses `oasdiff` when it is installed and compares the specs by hand otherwise, resolving `$ref` split files in YAML and JSON |
 | Verify | N parallel (≤5 findings each, grouped by file) | Adversarial validation that tries to **disprove** each finding, with a 0–100 confidence score. Only Critical/High/Medium are validated, and a finding already validated for an earlier agent is not re-sent |
 | Filter | (in-script) | Per-severity confidence thresholds (aligned to the validator's 0/25/50/75/100 anchor grid): Critical ≥25, High ≥50, Medium ≥50, Low ≥50, Info ≥75 |
 
@@ -358,6 +359,7 @@ Highlight what the team is doing well, organized by area (Architecture, Code Qua
 | A11Y | Accessibility |
 | PLUGIN | Claude Code Plugin Artifacts (commands/skills/agents/hooks/MCP) |
 | PROMPT | LLM Prompt Engineering (embedded prompts) |
+| SWIFTUI | SwiftUI |
 
 ---
 
@@ -424,6 +426,7 @@ Always include `automated-review` — the label the fast-path listing above narr
 | A11Y-* | accessibility |
 | PLUGIN-* | plugin-artifacts |
 | PROMPT-* | llm-prompts |
+| SWIFTUI-* | swiftui |
 
 ---
 

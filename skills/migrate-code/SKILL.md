@@ -72,12 +72,15 @@ Workflow({
     outDir: "docs/migration",
     rulebookPath: "docs/migration/rulebook.md",
     repoRoot: "<repo root>",
+    swiftRulesDir: "${CLAUDE_PLUGIN_ROOT}/skills/xcode/references",
     sampleFiles: ["<optional: source files to stress-test instead of the foundation agent's picks>"]
   }
 })
 ```
 
 `sampleFiles` is optional: when present, plan mode stress-tests the rulebook against exactly those source files (e.g. the files that failed a previous run) instead of the foundation agent's picks; omit it to let the agent choose.
+
+`swiftRulesDir` is used only when the target is Swift: the foundation agent folds the numbered concurrency rules of `swift-concurrency.md` into the rulebook, so every per-file agent applies them. Upgrading an existing Swift app to Swift 6 language mode in place is not a port (the engine writes into new files and skips existing ones): use the `xcode` skill's build-and-fix loop for that.
 
 It returns `{ rulebook_markdown, dependency_order, gap_inventory, sample_files, stress_findings, readiness_confidence }`.
 

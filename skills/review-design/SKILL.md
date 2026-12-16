@@ -243,6 +243,13 @@ should come from the render wherever one was obtained.
 - **Code:** Responsive styles, breakpoints, flex behavior
 - Check: Does the code handle different screen sizes as the design intends?
 
+### 5.9 SwiftUI Code Health (iOS SwiftUI only)
+
+Not a design comparison, so it adds no rows to the Findings table and does not change the total checks. Read
+`${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swiftui.md` and check the SwiftUI files from Step 3 against its numbered rules.
+Report each rule the code breaks with its number, `file:line` and the rule's severity, in the report's SwiftUI Code
+Health section. Skip this section for UIKit-only screens and for other platforms.
+
 ## Step 6: Generate Report
 
 ```text
@@ -277,6 +284,9 @@ Sorted by severity (HIGH, MEDIUM, LOW, then MATCH rows, which have no severity),
 - **Missing:** {count}
 - **Fidelity score:** {matches / total * 100}%
 - **Evidence:** {count} rows measured from a render, {count} read from source — {how the render was obtained, or why none was}
+
+### SwiftUI Code Health
+{iOS SwiftUI only: one line per broken rule, `{rule} {file:line} {severity}: {what to change}`; omit otherwise}
 
 ### Recommended Fixes
 {For each MISMATCH/MISSING with HIGH or MEDIUM severity, provide the specific code change needed}

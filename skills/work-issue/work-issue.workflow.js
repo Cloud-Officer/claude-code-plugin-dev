@@ -31,6 +31,20 @@ const maxLanes = Number.isFinite(requestedLanes) && requestedLanes > 0 ? Math.mi
 const testRules = typeof input.testRules === 'string' ? input.testRules.trim() : ''
 const proofBuild = typeof input.proofBuild === 'string' ? input.proofBuild.trim() : ''
 
+function cleanRulesDir(raw) {
+  const dir = String(raw ?? '').trim().replace(/[\\/]+$/, '')
+  if (!dir) return ''
+  const absolute = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir)
+  const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(dir) && !/(^|[\\/])\.\.([\\/]|$)/.test(dir)
+  if (!absolute || !safe || !/[\\/]skills[\\/]xcode[\\/]references$/.test(dir)) {
+    log('swiftRulesDir is not an absolute path to skills/xcode/references — ignoring it, so the Swift rules are not used.')
+    return ''
+  }
+  return dir
+}
+
+const swiftRulesDir = cleanRulesDir(input.swiftRulesDir)
+
 if (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(defaultBranch)) {
   log('rejected defaultBranch: ' + JSON.stringify(defaultBranch))
   return { defaultBranch, repoRoot, results: [] }
@@ -361,6 +375,11 @@ function buildImplementPrompt(issue) {
     '   Only a choice that needs no review at all (naming, test layout, a doc\'s wording) is made silently: list it',
     '   under the change record\'s AI calls, as information. Answers in the design\'s `decisions` are settled:',
     '   follow them and never ask them again. Do not invent scope beyond the issue.',
+    ...(swiftRulesDir
+      ? ['   Swift code: before writing it, read the rules in ' + swiftRulesDir + ' (swift-concurrency.md for async,',
+         '   actors and tasks; swiftui.md for SwiftUI views) and follow them; cite a rule number (SWC-nn, SUI-nn)',
+         '   under AI calls when a choice follows one.']
+      : []),
     '   Comment discipline: default to no comment, hard cap one line. The bar is',
     '   complexity, not decisions — comment only where a competent reader would MISREAD',
     '   the code without it (intricate control flow, a non-obvious algorithm), or to say',
