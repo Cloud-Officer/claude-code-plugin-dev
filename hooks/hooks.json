@@ -1,5 +1,5 @@
 {
-  "description": "Block git worktrees created outside the repository, keep the verify-resolved-issues verifier agents read-only, block test, lint and build runs that can hang, warn when a work-issue run stops making progress, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, stop a long run from ending its turn on a plain-text question nobody will see (ask-guard), warn about (or, with CO_DEV_CLAIM_GUARD=block, block) docs, posts, messages and final answers that cite a URL, file, line, ticket or PR never opened in the session and give every session and subagent the citation rule (claim-guard), raise a macOS notification whenever Claude waits for an answer or a permission, give each session a map of the workspace and its organization's context, reload direnv after every cd so commands use the right folder's credentials, and, through the mods module, link ticket references, show progress above the prompt, raise milestone notices, draw gate checklists, provide the shared progress board tool, show parallel runs in a pane, draw reports as cards and keep a status line of counts",
+  "description": "Block git worktrees created outside the repository, keep the verify-resolved-issues verifier agents read-only, block test, lint and build runs that can hang, warn when a work-issue run stops making progress, block emails that break the house email style, block Slack messages that read like emails or use Markdown Slack does not render, give /code-review the repository's ISO 27001 / ISO 13485 scope, stop a long run from ending its turn on a plain-text question nobody will see (ask-guard), warn about (or, with CO_DEV_CLAIM_GUARD=block, block) docs, posts, messages and final answers that cite a URL, file, line, ticket or PR never opened in the session and give every session and subagent the citation rule (claim-guard), raise a macOS notification whenever Claude waits for an answer or a permission, give each session a map of the workspace and its organization's context, reload direnv after every cd so commands use the right folder's credentials, tell Claude to run aws sso login and retry once when a Bash aws call hits an expired SSO session, and, through the mods module, link ticket references, show progress above the prompt, raise milestone notices, draw gate checklists, provide the shared progress board tool, show parallel runs in a pane, draw reports as cards and keep a status line of counts",
   "modules": [
     "./mods/register.tsx"
   ],
@@ -253,6 +253,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/aws-sso-login.js\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -262,6 +272,16 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/work-budget.js\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/aws-sso-login.js\"",
             "timeout": 10
           }
         ]
