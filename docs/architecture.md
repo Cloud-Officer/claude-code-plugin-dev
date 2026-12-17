@@ -98,7 +98,7 @@ many agents run at once.
 
 | Unit | Location | Purpose | Depends on |
 | --- | --- | --- | --- |
-| Plugin manifest | `.claude-plugin/plugin.json` | Plugin identity, keyword index, and the 13 `lspServers` declarations (TypeScript, Pyright, Ruby, gopls, Bash, rust-analyzer, YAML, SourceKit, Intelephense, Kotlin, jdtls, clangd, perlnavigator) | — |
+| Plugin manifest | `.claude-plugin/plugin.json` | Plugin identity, keyword index, and the 13 `lspServers` declarations (TypeScript, Pyright, Ruby, gopls, Bash, rust-analyzer, YAML, SourceKit, Intelephense, Kotlin, jdtls, clangd, perlnavigator). TypeScript starts through `scripts/ts-lsp.js`, which finds the project's `node_modules/typescript` (from `CLAUDE_PROJECT_DIR` up), else the `tsc` on `PATH`, and runs that package's `tsc --lsp --stdio` when it is version 7 or later without `lib/tsserver.js`, else `typescript-language-server --stdio` | — |
 | Marketplace manifest | `.claude-plugin/marketplace.json` | Distribution entry; `name` and `description` must match `plugin.json`. Neither manifest sets `version`, so installs track the latest commit | `plugin.json` |
 | MCP manifest | `.mcp.json` | 15 stdio MCP servers and the environment variables their credentials come from | host `node`/`uv`, external packages |
 | Skills | `skills/<name>/SKILL.md` (42) | One self-contained procedure each: frontmatter trigger + tool grant, body procedure. Templates and rules live in the single file | the tools listed in `allowed-tools` |
