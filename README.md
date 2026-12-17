@@ -173,6 +173,7 @@ Language servers (LSPs) — only what you write. Each binary needs to be on your
 
 ```bash
 # JavaScript/TypeScript (covers .ts/.tsx/.js/.jsx/.mts/.cts/.mjs/.cjs)
+# TypeScript 7+ uses its own built-in server (tsc --lsp); typescript-language-server serves TypeScript 5 and 6
 npm i -g typescript typescript-language-server
 
 # Python (covers .py/.pyi)
@@ -1075,6 +1076,8 @@ agents) becomes meaningfully more accurate.
 | Java                    | `jdtls`                              | `.java`                                                               |
 | C / C++ / Objective-C   | `clangd`                             | `.c`, `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp`, `.hh`, `.hxx`, `.m`, `.mm` |
 | Perl                    | `perlnavigator`                      | `.pl`, `.pm`, `.t`                                                    |
+
+With TypeScript 7 or later, which no longer ships the `tsserver.js` that `typescript-language-server` needs, the plugin starts TypeScript's own built-in server (`tsc --lsp`) instead. A project's own `node_modules/typescript` is preferred over the global one.
 
 Install commands per LSP are in the [macOS](#macos-homebrew) and [Windows](#windows-scoop) Quick Start sections. **Install only the LSPs for languages
 you actually write** — each one adds a small startup cost only when its file types appear in a workspace.
