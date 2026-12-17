@@ -21,6 +21,7 @@ Claude Code plugin for development workflow automation.
   * [Language Servers (LSPs)](#language-servers-lsps)
   * [Workspace context hook](#workspace-context-hook)
   * [direnv reload hook](#direnv-reload-hook)
+  * [AWS SSO login hook](#aws-sso-login-hook)
   * [Mods](#mods)
   * [Local Development](#local-development)
 * [Contributing](#contributing)
@@ -1093,6 +1094,10 @@ The organization file is cached for 24 hours in `~/.cache/co-dev/workspace-conte
 ### direnv reload hook
 
 `hooks/direnv-reload.js` (needs `node`) runs when a session starts and adds a few lines to Claude Code's `CLAUDE_ENV_FILE`, which Claude Code runs before every Bash command. Those lines load the current folder's `.envrc` and wrap `cd`, `pushd` and `popd` so they reload it on every change of folder. A `cd ../pnp-api && gh pr create` in one command now uses `pnp-api`'s `GITHUB_TOKEN`, not the token of the folder Claude started in. It does nothing when `direnv` is not installed or the `.envrc` is not allowed. MCP servers still keep the credentials they started with; see [Switching accounts](#switching-accounts). `CO_DEV_DIRENV_RELOAD=off` disables it.
+
+### AWS SSO login hook
+
+`hooks/aws-sso-login.js` (needs `node`) runs after every Bash command. When the command calls `aws` and its output says the SSO session is missing or expired (`Token has expired and refresh failed`, `Error loading SSO Token`, `The SSO session associated with this profile has expired` or `ExpiredToken`), it tells Claude to run `aws sso login` for that profile in the background, to tell you a browser tab is waiting for you to sign in, and to retry the failed command once when the login ends. A second failure is reported to you. The profile comes from `--profile`, else from an `AWS_PROFILE=` in the command, else from the `.envrc` of a `direnv exec <folder>` or `cd <folder>` target or of the working folder. The hook only adds this instruction: Claude starts the login, so it knows when to retry. It works with or without the `aws` skill loaded, which has the same rule. `CO_DEV_AWS_SSO_LOGIN=off` disables it.
 
 ### ISO review context hook
 
