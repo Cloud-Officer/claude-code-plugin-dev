@@ -162,25 +162,30 @@ Print one table, then, for each PR in table order, its section: the ticket check
 
 **Should fix — 2 items (do not block the merge)**
 
-1. **Retention date is computed by hand.** `report_items.rb:84` subtracts days itself while every other dashboard item uses `RetentionPolicy#due_on` (`app/services/dashboard/overdue_items.rb:41`). Fix: call `RetentionPolicy#due_on`.
-2. **New branch has no test.** The `retention_approaching` branch has no spec, while each sibling branch has one in `spec/services/dashboard/report_items_spec.rb`. Fix: add a spec for a record 30 and 31 days from its deadline.
+4. **Retention date is computed by hand.** `report_items.rb:84` subtracts days itself while every other dashboard item uses `RetentionPolicy#due_on` (`app/services/dashboard/overdue_items.rb:41`). Fix: call `RetentionPolicy#due_on`.
+5. **New branch has no test.** The `retention_approaching` branch has no spec, while each sibling branch has one in `spec/services/dashboard/report_items_spec.rb`. Fix: add a spec for a record 30 and 31 days from its deadline.
 
 ### 5861: Yes
 
 **Ticket DEV-5601**
 
 - met — Export includes the archived flag (`app/exports/record_export.rb:22`)
+
+**Should fix — 1 item (does not block the merge)**
+
+6. **Export column name breaks the naming rule.** `record_export.rb:22` adds `isArchived` while `CLAUDE.md` asks for snake_case export columns, as every other column uses. Fix: rename it `archived`.
 ```
 
 Rules for the report:
 
 - The ticket checklist lists every Step 4 item for every PR, `Yes` included: `met`, `not met` or `can't tell`, then the item, then the `file:line` that settles it or what happens instead. With no ticket, write one line saying why.
+- **One numbering for the whole report.** Fix plan and Should fix items share one sequence that starts at 1 and never restarts: PR by PR in table order, each PR's fix plan before its Should fix list. Each number names exactly one item, so the user can say "fix 4" in chat or in Step 8. Write each number explicitly (`4.`, `5.`), never `1.` for every item.
 - One numbered fix plan item per thing that must change before merge: each confirmed blocker, each ticket item that is `not met`, each `can't tell` item, a conflict and a failing workflow. Nothing else.
 - Each item is a bold one-line title saying what goes wrong for users or the business, one or two sentences on why with the file and line, then `Fix:` and the concrete change. When there are two ways, pick one; never write "or".
 - A ticket item is fixed in this PR. Never accept "a follow-up PR will do it" unless the ticket itself splits the work, and then it is not an item.
 - A `can't tell` item says what to check and how, as the fix.
 - Order the fix plan: crashes and data loss first, then wrong behaviour, then ticket gaps, then conflict and CI.
-- **Should fix** items use the same form as plan items (bold title, why with the file and line, `Fix:`), numbered separately, and the heading says they do not block the merge. A bug that predates the PR says so in its why.
+- **Should fix** items use the same form as plan items (bold title, why with the file and line, `Fix:`), numbered in the same sequence, and the heading says they do not block the merge. A bug that predates the PR says so in its why.
 - The fix plan never repeats a met item or a Should fix item. Never write "left out", "smaller points", "ask if you want them" or any other reference to findings that were dropped.
 - Design remarks are neither plan nor Should fix items and are never offered for fixing in Step 8.
 - Never report housekeeping: temporary checkouts, leftover worktrees or branches, cache files, or anything else about the machine.
@@ -189,7 +194,7 @@ Never show a standard's clause or control number, compliance labels, approval st
 
 ## Step 7b — Post the report
 
-Only with `--post`. For each PR, post the table header with that PR's row, then its section from Step 7, exactly as printed, as one comment:
+Only with `--post`. For each PR, post the table header with that PR's row, then its section from Step 7, exactly as printed and with the same item numbers, as one comment:
 
 ```bash
 gh pr comment <PR> --body-file - <<'REVIEW_PR_EOF'
@@ -201,7 +206,7 @@ Choose another delimiter when the report holds a line equal to it. Post nothing 
 
 ## Step 8 — Offer to fix
 
-When at least one PR has a fix plan or a **Should fix** item, end with one `AskUserQuestion`: "Apply the fixes?" with the options "Fix plan and should-fix items" (recommended), "Fix plan only", "Pick items" and "No". Leave out "Fix plan only" when no PR has a fix plan. With several PRs, the question names the PRs and what each holds. Skip the question when `--fix` was given, since `code-review` already applied its fixes, and when no PR has a plan or a Should fix item.
+When at least one PR has a fix plan or a **Should fix** item, end with one `AskUserQuestion`: "Apply the fixes?" with the options "Fix plan and should-fix items" (recommended), "Fix plan only", "Pick items" and "No". Leave out "Fix plan only" when no PR has a fix plan. With several PRs, the question names the PRs and the item numbers each holds. "Pick items" takes the report's item numbers. Skip the question when `--fix` was given, since `code-review` already applied its fixes, and when no PR has a plan or a Should fix item.
 
 Skip a PR, and say why in one line, when its head is on a fork (`gh pr view <PR> --json isCrossRepository` is `true`) or its only item is a merge conflict that needs a human choice.
 

@@ -268,6 +268,19 @@ test('review-pr skill reports the ticket checklist, should-fix items and convent
   assert.match(step('Step 8'), /"Fix plan and should-fix items" \(recommended\), "Fix plan only", "Pick items" and "No"/)
 })
 
+test('review-pr numbers every fix and should-fix item once across the report', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'skills', 'review-pr', 'SKILL.md'), 'utf8')
+  const report = text.slice(text.indexOf('## Step 7 '), text.indexOf('## Step 7b'))
+  const example = report.slice(report.indexOf('```markdown'), report.indexOf('```', report.indexOf('```markdown') + 3))
+  const numbers = [...example.matchAll(/^(\d+)\. \*\*/gm)].map(m => Number(m[1]))
+  assert.deepStrictEqual(numbers, numbers.map((_, i) => i + 1))
+  assert.ok(example.indexOf('### 5861') < example.lastIndexOf(numbers.length + '. **'))
+  assert.match(report, /One numbering for the whole report/)
+  assert.match(report, /never restarts/)
+  assert.match(text.slice(text.indexOf('## Step 7b')), /same item numbers/)
+  assert.match(text.slice(text.indexOf('## Step 8')), /"Pick items" takes the report's item numbers/)
+})
+
 test('cache files use hashed keys', () => {
   const deps = makeDeps({ props: propsOf('both') })
   hook.resolveScope('.', deps)
