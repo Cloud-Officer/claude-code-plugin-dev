@@ -75,11 +75,12 @@ For `ultra`, the cloud review does not receive the local hook context. After lau
 
 ## Step 4 — Does it do the job?
 
-Check each ticket item against the code at the PR head, following the real code path rather than trusting the PR description. Mark each item:
+Label the ticket's items `T1`, `T2`… in the order the ticket lists them, and keep these labels everywhere the report names a ticket item. Check each item against the code at the PR head, following the real code path rather than trusting the PR description. Mark each item:
 
 - `met` — the code does it; note the file and line.
 - `not met` — it is missing, partial or wrong; note what happens instead.
 - `can't tell` — the code cannot settle it.
+- `out of scope` — the ticket or the PR says another PR or a later step does it (Step 2); note where it says so. It does not count toward the verdict.
 
 ## Step 4b — Does it match its design?
 
@@ -124,13 +125,25 @@ gh api "repos/{owner}/{repo}/actions/runs?head_sha=<headRefOid>&per_page=100" --
 
 Ignore auto-approve workflows and skipped, cancelled or still-running runs.
 
+**Overlapping PRs.** With two or more PRs, check every pair whose `mergeable` is not `CONFLICTING`:
+
+```bash
+git merge-tree --write-tree --name-only "<headRefOid A>" "<headRefOid B>"
+```
+
+Exit 1 means the two merge cleanly on their own but whichever merges second will conflict; the files listed after the tree id are where. Exit 0 means no overlap; any other exit makes both PRs `Can't confirm` with the reason. For each overlap, add a **Should fix** item tagged `(overlap)` to the higher-numbered PR, naming the other PR, the files, and what that PR must keep from the other when the conflict is resolved. An overlap never changes a verdict or a column.
+
 ## Step 6 — Verdict
 
-| Merge? | When |
-| --- | --- |
-| `No` | Any ticket item is `not met`, or there is at least one confirmed blocker |
-| `Can't confirm` | No `No` reason, but no ticket was found or readable, the ticket is too vague to check, an item is `can't tell`, or the review did not finish |
-| `Yes` | Every ticket item is `met`, there is no blocker, and the review finished |
+Every column holds exactly `Yes`, `No` or `Can't confirm`, and `Yes` is always the good answer. Each column has one source, so one problem never counts in two columns:
+
+| Column | `Yes` | `No` | `Can't confirm` |
+| --- | --- | --- | --- |
+| Does the job? (ticket items only) | Every in-scope item is `met` | Any item is `not met` | No `No`, but no ticket was found or readable, the ticket is too vague to check, or an item is `can't tell` |
+| Free of blockers? (Step 5 blockers only: confirmed bugs, the PR's own conflict, failing CI) | None | At least one | No `No`, but the review or a CI or conflict check did not finish |
+| Merge? | Both columns are `Yes` | Either column is `No` | Otherwise |
+
+A ticket item that is `not met` is never also counted as a blocker, even when the gap is a bug: it goes in Does the job? and its fix item is tagged `(ticket Tn)`.
 
 A PR whose ticket could not be checked is never `Yes`, however clean the code looks.
 
@@ -138,54 +151,60 @@ When `scope.compliance` is `iso13485` or `both`, check whether the ticket or the
 
 ## Step 7 — Report
 
-Print one table, then, for each PR in table order, its section: the ticket checklist, the fix plan when the PR is not `Yes`, the **Should fix** list when it has any, and its design remarks from Step 4b, one plain sentence each under `Design remarks:`, when it has any.
+Print one table, its rows in the order the PRs were given (ascending number for `--all-open`), then, for each PR in table order, its section: the ticket checklist, the fix plan when the PR is not `Yes`, the **Should fix** list when it has any, and its design remarks from Step 4b, one plain sentence each under `Design remarks:`, when it has any.
 
 ```markdown
-| PR | Ticket | Does the job? | Blocking bug? | Merge? |
+| PR | Ticket | Does the job? | Free of blockers? | Merge? |
 | --- | --- | --- | --- | --- |
-| 5855 | DEV-5556 | No | Yes | **No** |
-| 5861 | DEV-5601 | Yes | No | **Yes** |
+| 5855 | DEV-5556 | No | No | **No** |
+| 5861 | DEV-5601 | Yes | Yes | **Yes** |
 
 ### 5855: No
 
 **Ticket DEV-5556**
 
-- met — Dashboard lists records nearing their retention date (`app/services/dashboard/report_items.rb:80`)
-- not met — Summary emails list the same items: `app/mailers/summary_mailer.rb` is unchanged
-- can't tell — "Fast enough for large tenants": no timing in the PR or the ticket
+- T1 met — Dashboard lists records nearing their retention date (`app/services/dashboard/report_items.rb:80`)
+- T2 not met — Summary emails list the same items: `app/mailers/summary_mailer.rb` is unchanged
+- T3 can't tell — "Fast enough for large tenants": no timing in the PR or the ticket
+- T4 out of scope — Export the list as CSV: the ticket moves it to DEV-5590
 
-**Fix plan — 3 fixes**
+**Fix plan — 4 fixes**
 
-1. **Dashboard crashes when a record nears its retention date.** Retention rows are built without a link and `Item` requires one, so the page errors for everyone. Fix: pass `url: records_path` in the `retention_approaching` branch (`app/services/dashboard/report_items.rb:88`) and add a test with a record 30 days from its deadline.
-2. **Late badge shows the wrong deadline.** ... Fix: ...
-3. **Emails miss the new rows (ticket).** The ticket asks the summary emails to list the same items; they do not. Fix: add "objectives not met" and "overdue action items" to `app/mailers/summary_mailer.rb` and its views.
+1. **Dashboard crashes when a record nears its retention date (bug).** Retention rows are built without a link and `Item` requires one, so the page errors for everyone. Fix: pass `url: records_path` in the `retention_approaching` branch (`app/services/dashboard/report_items.rb:88`) and add a test with a record 30 days from its deadline.
+2. **Late badge shows the wrong deadline (bug).** ... Fix: ...
+3. **Emails miss the new rows (ticket T2).** The ticket asks the summary emails to list the same items; they do not. Fix: add "objectives not met" and "overdue action items" to `app/mailers/summary_mailer.rb` and its views.
+4. **Speed for large tenants is unchecked (ticket T3).** Nothing in the PR or the ticket says how fast the dashboard must load. Fix: ask the ticket owner for the target and time the page on the largest test tenant.
 
 **Should fix — 2 items (do not block the merge)**
 
-4. **Retention date is computed by hand.** `report_items.rb:84` subtracts days itself while every other dashboard item uses `RetentionPolicy#due_on` (`app/services/dashboard/overdue_items.rb:41`). Fix: call `RetentionPolicy#due_on`.
-5. **New branch has no test.** The `retention_approaching` branch has no spec, while each sibling branch has one in `spec/services/dashboard/report_items_spec.rb`. Fix: add a spec for a record 30 and 31 days from its deadline.
+5. **Retention date is computed by hand.** `report_items.rb:84` subtracts days itself while every other dashboard item uses `RetentionPolicy#due_on` (`app/services/dashboard/overdue_items.rb:41`). Fix: call `RetentionPolicy#due_on`.
+6. **New branch has no test.** The `retention_approaching` branch has no spec, while each sibling branch has one in `spec/services/dashboard/report_items_spec.rb`. Fix: add a spec for a record 30 and 31 days from its deadline.
 
 ### 5861: Yes
 
 **Ticket DEV-5601**
 
-- met — Export includes the archived flag (`app/exports/record_export.rb:22`)
+- T1 met — Export includes the archived flag (`app/exports/record_export.rb:22`)
 
-**Should fix — 1 item (does not block the merge)**
+**Should fix — 2 items (do not block the merge)**
 
-6. **Export column name breaks the naming rule.** `record_export.rb:22` adds `isArchived` while `CLAUDE.md` asks for snake_case export columns, as every other column uses. Fix: rename it `archived`.
+7. **Export column name breaks the naming rule.** `record_export.rb:22` adds `isArchived` while `CLAUDE.md` asks for snake_case export columns, as every other column uses. Fix: rename it `archived`.
+8. **Conflicts with 5855 once either merges (overlap).** Both PRs change `app/services/dashboard/report_items.rb`. Fix: after 5855 merges, rebase and keep its `retention_approaching` branch next to this PR's archived filter.
 ```
 
 Rules for the report:
 
-- The ticket checklist lists every Step 4 item for every PR, `Yes` included: `met`, `not met` or `can't tell`, then the item, then the `file:line` that settles it or what happens instead. With no ticket, write one line saying why.
+- The ticket checklist lists every Step 4 item for every PR, `Yes` included: its `T<n>` label, `met`, `not met`, `can't tell` or `out of scope`, then the item, then the `file:line` that settles it or what happens instead. With no ticket, write one line saying why. Never put scope notes in the heading.
+- The table header is exactly the one shown, the Merge? cell is bold, and the table values follow Step 6.
+- Any sentence before or after the table agrees with it and lists PRs in table order. Never write that no PR conflicts when an `(overlap)` item exists.
 - **One numbering for the whole report.** Fix plan and Should fix items share one sequence that starts at 1 and never restarts: PR by PR in table order, each PR's fix plan before its Should fix list. Each number names exactly one item, so the user can say "fix 4" in chat or in Step 8. Write each number explicitly (`4.`, `5.`), never `1.` for every item.
 - One numbered fix plan item per thing that must change before merge: each confirmed blocker, each ticket item that is `not met`, each `can't tell` item, a conflict and a failing workflow. Nothing else.
+- Each fix plan title ends with its source: `(ticket Tn)` for a `not met` or `can't tell` ticket item, `(bug)` for a confirmed blocker, `(conflict)` for the PR's own merge conflict, `(CI)` for a failing workflow. A `(ticket Tn)` item explains Does the job?; every other tag explains Free of blockers?.
 - Each item is a bold one-line title saying what goes wrong for users or the business, one or two sentences on why with the file and line, then `Fix:` and the concrete change. When there are two ways, pick one; never write "or".
 - A ticket item is fixed in this PR. Never accept "a follow-up PR will do it" unless the ticket itself splits the work, and then it is not an item.
 - A `can't tell` item says what to check and how, as the fix.
 - Order the fix plan: crashes and data loss first, then wrong behaviour, then ticket gaps, then conflict and CI.
-- **Should fix** items use the same form as plan items (bold title, why with the file and line, `Fix:`), numbered in the same sequence, and the heading says they do not block the merge. A bug that predates the PR says so in its why.
+- **Should fix** items use the same form as plan items (bold title, why with the file and line, `Fix:`), numbered in the same sequence, and the heading says they do not block the merge. A bug that predates the PR says so in its why, and an overlap item ends with `(overlap)`.
 - The fix plan never repeats a met item or a Should fix item. Never write "left out", "smaller points", "ask if you want them" or any other reference to findings that were dropped.
 - Design remarks are neither plan nor Should fix items and are never offered for fixing in Step 8.
 - Never report housekeeping: temporary checkouts, leftover worktrees or branches, cache files, or anything else about the machine.
