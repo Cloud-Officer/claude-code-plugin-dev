@@ -360,7 +360,7 @@ test('the batch result counts the issues waiting for design answers', async ($, 
   expect(status.at(-1)).toBe('co-dev: 0 PRs opened · 0 blocked · 1 question waiting')
 })
 
-const VERDICT = ['| PR | Ticket | Does the job? | Blocking bug? | Merge? |', '| --- | --- | --- | --- | --- |', '| 5855 | DEV-5556 | No | Yes | **No** |', '| 5861 | DEV-5601 | Yes | No | **Yes** |', "| 5862 | DEV-5602 | Yes | No | **Can't confirm** |"].join('\n')
+const VERDICT = ['| PR | Ticket | Does the job? | Free of blockers? | Merge? |', '| --- | --- | --- | --- | --- |', '| 5855 | DEV-5556 | No | No | **No** |', '| 5861 | DEV-5601 | Yes | Yes | **Yes** |', "| 5862 | DEV-5602 | Can't confirm | Yes | **Can't confirm** |"].join('\n')
 const AUDIT = ['# Verify Resolved Issues — Dry Run', '', 'Candidates evaluated: 7', '  ✓ Verified (would close): 4', '  ✗ Not verified (would reopen + reassign): 2', '  — Skipped — needs manual tester: 1', '  — Skipped — insufficient signal: 0', '  ⚠ Errored — not audited: 0'].join('\n')
 const COST = ['| Metric | Value |', '| --- | --- |', '| Verified recurring saving identified | $420/mo (~$5,040/yr) |', '', '| Severity | Count | Verified saving |', '| --- | --- | --- |', '| High | 2 | $400/mo |', '| Low | 1 | $20/mo |'].join('\n')
 
