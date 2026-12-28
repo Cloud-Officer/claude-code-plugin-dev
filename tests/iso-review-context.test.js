@@ -265,8 +265,23 @@ test('review-pr skill reports the ticket checklist, should-fix items and convent
   assert.match(step('Step 7 '), /The ticket checklist lists every Step 4 item for every PR, `Yes` included/)
   assert.match(step('Step 7 '), /\*\*Should fix — \d+ items \(do not block the merge\)\*\*/)
   assert.match(text, /- `--post` — after Step 7/)
-  assert.match(step('Step 7b'), /gh pr comment <PR> --body-file - <<'REVIEW_PR_EOF'/)
+  assert.match(step('Step 7b'), /review-state\.js" comment <PR>[^\n]*\n[^\n]*gh pr comment <PR> --body-file/)
   assert.match(step('Step 8'), /"Fix plan and should-fix items" \(recommended\), "Fix plan only", "Pick items" and "No"/)
+})
+
+test('review-pr reviews once, then only follows up, and reports only proven findings', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'skills', 'review-pr', 'SKILL.md'), 'utf8')
+  const step = name => text.slice(text.indexOf('## ' + name), text.indexOf('\n## ', text.indexOf('## ' + name) + 3))
+  assert.match(step('Step 1b'), /review-state\.js" history <PR>/)
+  assert.match(step('Step 1b'), /never fall back to a full review/)
+  assert.match(step('Step 3b'), /Do not run `code-review`/)
+  for (const status of ['fixed', 'not fixed', 'withdrawn']) assert.match(step('Step 3b'), new RegExp('- `' + status + '` —'))
+  assert.match(step('Step 3b'), /No new Should fix item/)
+  assert.match(step('Step 5'), /`co-dev:review-finding-verifier`/)
+  assert.match(step('Step 5'), /two unlikely events at the same moment/)
+  assert.match(step('Step 6'), /review-state\.js" record <PR>/)
+  assert.match(step('Step 7 '), /review-state\.js" report <PR>/)
+  assert.match(text.split(/^---\s*$/m)[1], /Skill, Agent,/)
 })
 
 test('review-pr numbers every fix and should-fix item once across the report', () => {

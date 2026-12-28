@@ -26,6 +26,11 @@ describe('verifier guard scope', () => {
     assert.ok(call('Bash', { command: 'gh issue close 1' }, 'resolved-issue-verifier'))
   })
 
+  it('applies to the review-pr finding verifier', () => {
+    assert.ok(call('Bash', { command: 'gh pr merge 1' }, 'co-dev:review-finding-verifier'))
+    assert.equal(call('Bash', { command: 'git show abc123:src/a.js' }, 'co-dev:review-finding-verifier'), null)
+  })
+
   it('does not apply to a look-alike agent name', () => {
     assert.equal(call('Bash', { command: 'gh issue close 1' }, 'co-dev:resolved-issue-verifier-x'), null)
   })

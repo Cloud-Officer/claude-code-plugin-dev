@@ -3,7 +3,7 @@
 
 const { runHook, deny } = require('./lib/hook-io.js')
 
-const VERIFIER = /(?:^|:)resolved-issue-verifier$/
+const VERIFIER = /(?:^|:)(?:resolved-issue|review-finding)-verifier$/
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'StructuredOutput'])
 const MCP_READ_OP = /^(?:get|list|search|fetch)(?:[A-Z_]|$)|^(?:issue|pull_request)_read$/
 const SAFE_REDIRECT = /(?:^|\s)(?:\d?>&\d|&?\d?>\s*\/dev\/null)(?=\s|$|[;|&])/g
@@ -141,12 +141,12 @@ function decide(input) {
 
   if (tool === 'Bash') {
     const problem = bashProblem(input.tool_input?.command)
-    return problem ? deny('The resolved-issue verifier is read-only and this command is blocked: ' + problem + '. Use Read, Grep or Glob, or a plain read command such as git log, git show, gh pr view or gh issue view.') : null
+    return problem ? deny('This verifier is read-only and this command is blocked: ' + problem + '. Use Read, Grep or Glob, or a plain read command such as git log, git show, gh pr view or gh issue view.') : null
   }
 
   if (tool.startsWith('mcp__') && MCP_READ_OP.test(tool.split('__').pop())) return null
 
-  return deny('The resolved-issue verifier is read-only: ' + tool + ' is blocked. Draft the comment and planned action in your result; the skill performs every write after its confirmation gate.')
+  return deny('This verifier is read-only: ' + tool + ' is blocked. Put your answer in your result; the skill that started you performs every write.')
 }
 
 if (require.main === module) {
