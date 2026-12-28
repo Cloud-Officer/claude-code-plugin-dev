@@ -16,6 +16,7 @@ export const INPUT_SCHEMA = {
   properties: {
     action: { type: 'string', enum: ['set', 'update'], description: 'set: replace the board (every item starts pending unless given a status). update: change the status of named items.' },
     title: { type: 'string', description: 'Board heading, such as the skill and what it runs on (set only).' },
+    items: { type: 'array', description: 'Flat list of items when there are no waves or sections (set only).', items: { ...ITEM, required: ['name'] } },
     groups: {
       type: 'array',
       description: 'Waves or sections in display order (set only).',
@@ -28,8 +29,21 @@ export const INPUT_SCHEMA = {
 
 const isStatus = value => typeof value === 'string' && STATUSES.includes(value)
 const isName = value => typeof value === 'string' && value.trim() !== ''
-const asList = value => (Array.isArray(value) ? value : [])
 const field = (value, key) => (typeof value === 'object' && value !== null ? value[key] : undefined)
+const nameOf = value => (typeof value === 'string' ? value : field(value, 'name') ?? field(value, 'label') ?? field(value, 'id'))
+
+function asList(value) {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string') return []
+
+  try {
+    const parsed = JSON.parse(value)
+
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
 
 export function parseInput(e) {
   if (e.action === 'set') {
@@ -38,11 +52,13 @@ export function parseInput(e) {
     const groups = []
     const seen = new Set()
 
-    for (const raw of asList(e.groups)) {
+    const listed = asList(e.groups)
+
+    for (const raw of listed.length > 0 ? listed : [{ items: e.items }]) {
       const items = []
 
       for (const item of asList(field(raw, 'items'))) {
-        const name = field(item, 'name')
+        const name = nameOf(item)
         const status = field(item, 'status') ?? 'pending'
 
         if (!isName(name)) return 'every item needs a name'
@@ -57,7 +73,7 @@ export function parseInput(e) {
       groups.push({ ...(isName(title) ? { title } : {}), ...(deps.length > 0 ? { deps } : {}), items })
     }
 
-    if (seen.size === 0) return 'set needs at least one item'
+    if (seen.size === 0) return 'set needs at least one item, as items: [{"name": "web"}]'
 
     return { action: 'set', title: e.title, groups }
   }
@@ -66,7 +82,7 @@ export function parseInput(e) {
     const updates = []
 
     for (const raw of asList(e.updates)) {
-      const name = field(raw, 'name')
+      const name = nameOf(raw)
       const status = field(raw, 'status')
 
       if (!isName(name)) return 'every update needs a name'
@@ -74,7 +90,7 @@ export function parseInput(e) {
       updates.push({ name, status })
     }
 
-    if (updates.length === 0) return 'update needs at least one entry'
+    if (updates.length === 0) return 'update needs at least one entry, as updates: [{"name": "web", "status": "done"}]'
 
     return { action: 'update', updates }
   }
@@ -86,7 +102,7 @@ export function applyUpdates(board, updates) {
   const names = new Set(board.groups.flatMap(g => g.items.map(i => i.name)))
   const unknown = updates.find(u => !names.has(u.name))
 
-  if (unknown) return 'not on the board: ' + unknown.name
+  if (unknown) return 'not on the board: ' + unknown.name + '; the items are: ' + [...names].join(', ')
 
   const last = new Map(updates.map(u => [u.name, u.status]))
 

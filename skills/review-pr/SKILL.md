@@ -36,7 +36,7 @@ Reject any argument that does not match, never sanitise it, and ask the user to 
 
 ## Progress board
 
-Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per PR, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
+Show this run's progress with `mcp__co-dev__progress_board` (when it is a deferred tool, load it with ToolSearch `select:mcp__co-dev__progress_board` before the first call): call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per PR, before that work starts, as `items: [{"name": "<item>"}]`; then call `action: "update"` with `updates: [{"name": "<item>", "status": "done"}]`, reusing the exact names, each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## Step 1 — Repository and scope
 
@@ -83,7 +83,7 @@ git fetch --quiet origin "refs/pull/<PR>/head"
 git rev-parse --verify "<headRefOid>^{commit}"
 ```
 
-`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head with `git show <headRefOid>:<path>` and `git grep <pattern> <headRefOid>`, never from the working tree.
+`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head with `git show <headRefOid>:<path>` and `git grep <pattern> <headRefOid>`, never from the working tree. When the SHA is in a shell variable, write `"${SHA}:<path>"` with braces: zsh reads `$SHA:c` as a modifier and corrupts the path.
 
 Find the tickets, in this order: `closingIssuesReferences`; Jira keys matching `\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b` in the title, the branch name, then the body; `#<n>` references in the title or body. A candidate that the tracker does not recognise (such as `UTF-8`) is ignored.
 
