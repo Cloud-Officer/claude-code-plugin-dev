@@ -347,6 +347,25 @@ test('the progress board tool feeds the band and the status line', async ($, on)
   expect(JSON.stringify(refused)).toContain('not on the board: android')
 })
 
+test('the progress board accepts a flat list, also when it arrives as JSON text', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  watch(on)
+  const board = '{ "tool": "mcp__co-dev__progress_board", "action": "set", "title": "review-pr" }'
+  const lists: unknown[] = [[{ name: 'PR 1679' }], '["PR 1679"]', '[{"id":"1679","label":"PR 1679","status":"running"}]']
+
+  for (const items of lists) {
+    const set = await $.tool.call({ ...JSON.parse(board), items })
+    expect(set.result).toBe('Board updated. It shows above the prompt and in /co-dev-runs.')
+
+    const update = await $.tool.call({ tool: 'mcp__co-dev__progress_board', action: 'update', updates: [{ name: 'PR 1679', status: 'done' }] })
+    expect(update.result).toBe('Board updated. It shows above the prompt and in /co-dev-runs.')
+  }
+
+  const refused = await $.tool.call({ ...JSON.parse(board), items: 'PR 1679' })
+  expect(JSON.stringify(refused)).toContain('set needs at least one item, as items')
+})
+
 test('the batch result counts the issues waiting for design answers', async ($, on) => {
   repo(on, null)
   mock.env(on, {})

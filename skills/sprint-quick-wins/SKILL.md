@@ -12,7 +12,7 @@ The run has two human gates and they are never merged: **approve the list** (Ste
 
 ## Progress board
 
-Show this run's progress with `mcp__co-dev__progress_board`: call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per candidate issue once they are listed, before that work starts; then call `action: "update"` each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
+Show this run's progress with `mcp__co-dev__progress_board` (when it is a deferred tool, load it with ToolSearch `select:mcp__co-dev__progress_board` before the first call): call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per candidate issue once they are listed, before that work starts, as `items: [{"name": "<item>"}]`; then call `action: "update"` with `updates: [{"name": "<item>", "status": "done"}]`, reusing the exact names, each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
 
 ## Arguments
 

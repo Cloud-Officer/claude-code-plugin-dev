@@ -63,6 +63,7 @@ declare module 'claude-code' {
     'mcp__co-dev__progress_board': {
       action: 'set' | 'update'
       title?: string
+      items?: { name: string; status?: BoardStatus }[]
       groups?: { title?: string; deps?: string[]; items: { name: string; status?: BoardStatus }[] }[]
       updates?: { name: string; status: BoardStatus }[]
     }
