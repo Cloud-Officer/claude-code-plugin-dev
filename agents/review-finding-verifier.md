@@ -29,6 +29,16 @@ working tree. For each candidate:
    refute it as `existed before`, even when the line was edited since, unless the candidate is marked as data loss, a
    security hole or an outage and really is one.
 
+## Ticket claims
+
+The request can also hold a `Ticket claims` list: what the ticket asks, and the lines said to do it. These are claims
+that something works, not findings, so steps 3 to 5 do not apply. For each one, open the cited lines and follow the real
+code path, then answer:
+
+- `confirmed` — the code does all of what the ticket's wording asks.
+- `refuted` — part of it is missing or wrong; say what.
+- `unproven` — the code alone cannot settle it.
+
 ## Answer
 
 One line per candidate, in the order given, and nothing else:
@@ -36,6 +46,9 @@ One line per candidate, in the order given, and nothing else:
 `<number> confirmed — <path>:<line> "<exact text of that line>" — <how it happens, in one sentence>`
 
 `<number> refuted — <the line or fact that disproves it, or what could not be proven>`
+
+`<label> confirmed | refuted | unproven — <path>:<line> "<exact text of that line>" — <what does it, or what is missing>` for a
+ticket claim, with its `T<n>` label
 
 Never add a finding of your own, never soften a verdict to "likely" or "possible", and never suggest a fix.
 

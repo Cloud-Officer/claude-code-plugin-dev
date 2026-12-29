@@ -28,7 +28,7 @@ const commit = (files, message) => {
 }
 
 const evidence = (line, quote, file = 'sum.js') => ({ path: file, line, quote })
-const bug = (extra = {}) => ({ tag: 'bug', verdict: 'confirmed', title: 'Total is wrong', why: 'It subtracts', trigger: 'A user opens the total', fix: 'Add', evidence: [evidence(3, 'return a - b')], ...extra })
+const bug = (extra = {}) => ({ tag: 'bug', verdict: 'confirmed', decision: 'auto', title: 'Total is wrong', why: 'It subtracts', trigger: 'A user opens the total', fix: 'Add', evidence: [evidence(3, 'return a - b')], ...extra })
 const findings = (extra = {}) => ({ pr: 7, head, ticket: '#1', done: ['review', 'ticket', 'design', 'conventions', 'ci'], items: [{ status: 'met', text: 'Adds', evidence: [evidence(1, 'const old = 1')] }], fixes: [], shouldFix: [], ...extra })
 const followUp = (extra = {}) => findings({ done: ['earlier', 'fix-diff', 'ci'], earlier: [{ number: 1, title: 'Sum is wrong', status: 'fixed', detail: 'it adds now' }], ...extra })
 const posted = (extra = {}) => ({ author: { login: 'boss' }, authorAssociation: 'MEMBER', body: LAST_REPORT, submittedAt: '2026-01-02T00:00:00Z', commit: { oid: reviewed }, ...extra })
@@ -150,7 +150,53 @@ describe('review-pr record', () => {
     start()
     const items = [{ status: 'not met', text: 'Adds', detail: 'it subtracts' }]
     assert.match(state.record('7', findings({ items }), deps).join('\n'), /needs a fix tagged "ticket T1"/)
-    assert.deepEqual(state.record('7', findings({ items, fixes: [{ tag: 'ticket T1', title: 'Add', why: 'Missing', fix: 'Add it' }] }), deps), [])
+    assert.deepEqual(state.record('7', findings({ items, fixes: [{ tag: 'ticket T1', decision: 'auto', title: 'Add', why: 'Missing', fix: 'Add it' }] }), deps), [])
+  })
+})
+
+describe('review-pr decisions', () => {
+  const ask = (extra = {}) => bug({ decision: 'ask', question: 'Which total?', options: [{ label: 'Net', effect: 'Hides tax' }, { label: 'Gross', effect: 'Shows tax' }], ...extra })
+  const errors = extra => state.record('7', findings(extra), deps).join('\n')
+
+  beforeEach(() => start())
+
+  it('refuses a finding with no valid decision, but not an overlap', () => {
+    for (const decision of [undefined, 'fix', 'none']) assert.match(errors({ fixes: [bug({ decision })] }), /fixes\[0\]: decision must be "auto" or "ask"/)
+    const entry = { verdict: 'confirmed', title: 'Name', why: 'Rule', fix: 'Rename', evidence: [evidence(3, 'return a - b')] }
+    assert.match(errors({ shouldFix: [entry] }), /shouldFix\[0\]: decision must be/)
+    assert.equal(errors({ shouldFix: [{ ...entry, overlap: true }] }), '')
+  })
+
+  it('refuses a question a person could not answer', () => {
+    assert.equal(errors({ fixes: [ask()] }), '')
+    assert.match(errors({ fixes: [ask({ question: ' ' })] }), /needs a question/)
+    const option = { label: 'Net', effect: 'Hides tax' }
+    for (const options of [undefined, [option], Array(5).fill(option), [option, { label: 'Gross' }], [option, null]]) assert.match(errors({ fixes: [ask({ options })] }), /needs 2 to 4 options/)
+  })
+
+  it("never fixes a can't tell ticket item alone", () => {
+    const items = [{ status: "can't tell", text: 'Fast', detail: 'no target' }]
+    const fix = { ...ask(), tag: 'ticket T1' }
+    assert.match(errors({ items, fixes: [{ ...fix, decision: 'auto' }] }), /needs the decision "ask"/)
+    assert.equal(errors({ items, fixes: [fix] }), '')
+  })
+
+  it('lists the items with the numbers of the report', () => {
+    assert.throws(() => state.decisions(['7'], deps), /no recorded findings/)
+    const overlap = { overlap: true, title: 'Conflicts with 8', why: 'Same file', fix: 'Rebase' }
+    assert.equal(errors({ fixes: [bug(), ask({ title: 'Which total' })], shouldFix: [overlap] }), '')
+    const list = state.decisions(['7'], deps)
+    assert.deepEqual(list.map(d => [d.number, d.pr, d.decision]), [[1, 7, 'auto'], [2, 7, 'ask'], [3, 7, 'none']])
+    assert.equal(list[1].options.length, 2)
+    const text = state.report(['7'], deps)
+    for (const d of list) assert.ok(text.includes(d.number + '. **' + d.title))
+    assert.deepEqual(JSON.parse(state.main(['decisions', '7'], deps)), list)
+  })
+
+  it('refuses the head GitHub shows until it is the pushed commit', () => {
+    assert.throws(() => state.main(['history', '7', '--pushed', reviewed], deps), /does not show the pushed commit/)
+    assert.equal(JSON.parse(state.main(['history', '7', '--pushed', head], deps)).head, head)
+    for (const args of [['history', '7', '--pushed'], ['history', '7', '--pushed', 'abc'], ['report', '7', '--pushed', head]]) assert.throws(() => state.main(args, deps), /usage/)
   })
 })
 

@@ -1,0 +1,61 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { test } = require('node:test')
+
+const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8')
+const workIssue = read('skills', 'work-issue', 'SKILL.md')
+const reviewPr = read('skills', 'review-pr', 'SKILL.md')
+const between = (text, from, to) => {
+  const start = text.indexOf(from)
+  const end = text.indexOf(to, start + from.length)
+  assert.ok(start >= 0 && end > start, from)
+  return text.slice(start, end)
+}
+
+test('work-issue reviews after the PR opens and before the QA checklist', () => {
+  const order = ['9. **Create PR**', '**Step 9b — Review the PR**', '10. **Update issue if needed**', '11. **Post a tester QA checklist'].map(s => workIssue.indexOf(s))
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), String(order))
+  const batch = ['### P4 —', '### P4b —', '### P5 —'].map(s => workIssue.indexOf(s))
+  assert.ok(batch.every((at, i) => at > (batch[i - 1] ?? 0)), String(batch))
+})
+
+test('work-issue calls review-pr auto --apply, never posts, and never skips silently', () => {
+  const step = between(workIssue, '**Step 9b — Review the PR**', '10. **Update issue')
+  assert.match(step, /`auto <PR> --apply`/)
+  assert.match(step, /Never add `--post`/)
+  assert.match(step, /WORK_ISSUE_REVIEW/)
+  assert.match(step, /`left to the user` → stop here/)
+  assert.match(step, /not a `Yes`: ask the user with `AskUserQuestion`/)
+  assert.match(between(workIssue, '### P4b', '### P5'), /\/review-pr auto <PR> <PR>\.\.\. --apply/)
+  assert.match(workIssue, /only after P4b ended with `Yes` or `accepted`/)
+  assert.match(read('skills', 'sprint-quick-wins', 'SKILL.md'), /P4b \(one `\/review-pr auto <PR>\.\.\. --apply` call per repo\)/)
+})
+
+test('review-pr --apply asks first, stops after two rounds and hands every other PR to the user', () => {
+  const step = between(reviewPr, '## Step 8b', '\n## Rules')
+  assert.match(step, /at most two rounds/)
+  assert.ok(step.indexOf('Ask first, then work') < step.indexOf('**Apply**'))
+  assert.match(step, /review-state\.js" decisions <PR>/)
+  assert.match(step, /--pushed <commit>/)
+  assert.match(step, /Every other PR goes to the user with `AskUserQuestion`, never silently/)
+  for (const option of ['Fix it', 'Accept what remains', 'Leave it for me']) assert.ok(step.includes('- **' + option + '**'), option)
+})
+
+test('review-pr refuses unsafe --apply combinations and never commits work it did not make', () => {
+  assert.match(reviewPr, /- `--apply` —[^\n]*Refuse it with `--fix` or `--comment`[^\n]*`--all-open`/)
+  const step = between(reviewPr, '## Step 8 —', '## Step 8b')
+  assert.match(step, /only when `git status --porcelain` is empty there/)
+  assert.match(step, /only when this run created it/)
+  assert.match(step, /never by a rebase/)
+})
+
+test('auto never raises a level and the verifier checks ticket claims by their own rules', () => {
+  assert.match(reviewPr, /review-level\.js" <PR>/)
+  assert.match(reviewPr, /never pick a level yourself/)
+  const claims = between(read('agents', 'review-finding-verifier.md'), '## Ticket claims', '## Answer')
+  assert.match(claims, /steps 3 to 5 do not apply/)
+  for (const answer of ['confirmed', 'refuted', 'unproven']) assert.ok(claims.includes('- `' + answer + '` —'), answer)
+})

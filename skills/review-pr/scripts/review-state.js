@@ -19,6 +19,8 @@ const PROSE_REF = /[\w/-]+\.[A-Za-z]\w*:\d+/
 const FIRST_STEPS = ['review', 'ticket', 'design', 'conventions', 'ci']
 const FOLLOW_UP_STEPS = ['earlier', 'fix-diff', 'ci']
 const MAX_SHOULD_FIX = 8
+const MIN_OPTIONS = 2
+const MAX_OPTIONS = 4
 const MAX_BUFFER = 256 * 1024 * 1024
 
 function defaults() {
@@ -142,6 +144,7 @@ function history(pr, options, deps) {
   const head = view.headRefOid
 
   if (!SHA.test(head)) throw new Error('PR ' + pr + ' has no valid head commit')
+  if (options.pushed && options.pushed !== head) throw new Error('GitHub does not show the pushed commit ' + options.pushed + ' on PR ' + pr + ' yet, only ' + head)
 
   deps.git(['fetch', '--quiet', 'origin', 'refs/pull/' + pr + '/head'])
   deps.git(['fetch', '--quiet', 'origin', 'refs/heads/' + view.baseRefName])
@@ -207,6 +210,14 @@ function problems(findings, state, deps) {
       else if (PROSE_REF.test(entry[field])) out.push(label + ': move the file:line in ' + field + ' to evidence, where it is checked')
     }
   }
+  const decide = (label, entry) => {
+    if (entry.decision !== 'auto' && entry.decision !== 'ask') out.push(label + ': decision must be "auto" or "ask"')
+    if (entry.decision !== 'ask') return
+    const filled = text => typeof text === 'string' && Boolean(text.trim())
+    const options = Array.isArray(entry.options) ? entry.options : []
+    if (!filled(entry.question)) out.push(label + ': an "ask" decision needs a question')
+    if (options.length < MIN_OPTIONS || options.length > MAX_OPTIONS || !options.every(o => filled(o?.label) && filled(o?.effect))) out.push(label + ': an "ask" decision needs ' + MIN_OPTIONS + ' to ' + MAX_OPTIONS + ' options, each with a label and an effect')
+  }
   const onTouchedLine = entry => (entry.evidence ?? []).some(e => state.touched?.[e.path]?.includes(e.line))
   const isEarlier = entry => earlier.some(e => e.number === entry.earlier && e.status === 'not fixed')
 
@@ -229,6 +240,8 @@ function problems(findings, state, deps) {
     prose(label, fix, ['title', 'why', 'fix'])
     if (!TAG.test(fix.tag ?? '')) out.push(label + ': tag must be "ticket Tn", "bug", "conflict" or "CI"')
     if (/^ticket T/.test(fix.tag ?? '') && !items[Number(fix.tag.slice(8)) - 1]) out.push(label + ': ' + fix.tag + ' is not in items')
+    decide(label, fix)
+    if (/^ticket T/.test(fix.tag ?? '') && items[Number(fix.tag.slice(8)) - 1]?.status === "can't tell" && fix.decision !== 'ask') out.push(label + ": a can't tell item needs the decision \"ask\"")
     prove(label, fix, fix.tag === 'bug')
     if (fix.tag !== 'bug') return
     prose(label, fix, ['trigger'])
@@ -240,6 +253,7 @@ function problems(findings, state, deps) {
     const label = 'shouldFix[' + i + ']'
     prose(label, entry, ['title', 'why', 'fix'])
     if (entry.overlap) return
+    decide(label, entry)
     prove(label, entry, true)
     if (entry.verdict !== 'confirmed') out.push(label + ': needs verdict "confirmed" from the finding verifier')
     if (followUp && !isEarlier(entry)) out.push(label + ': a follow-up review raises no new should-fix item')
@@ -358,6 +372,23 @@ function report(prs, deps) {
   return [HEADER, '| --- | --- | --- | --- | --- |', ...rows, '', sections.join('\n\n')].join('\n') + '\n'
 }
 
+function decisions(prs, deps) {
+  const out = []
+  let number = 1
+
+  for (const pr of prs) {
+    const findings = load(deps, pr, 'findings')
+    if (!findings || findings.head !== load(deps, pr, 'history')?.head) throw new Error('PR ' + pr + ' has no recorded findings for its current head')
+
+    for (const entry of [...(findings.fixes ?? []), ...(findings.shouldFix ?? [])]) {
+      const { title, fix, question, options } = entry
+      out.push({ number: number++, pr: findings.pr, decision: entry.overlap ? 'none' : entry.decision, title, fix, ...(entry.decision === 'ask' && !entry.overlap ? { question, options } : {}) })
+    }
+  }
+
+  return out
+}
+
 function comment(pr, deps) {
   const last = load(deps, pr, 'last')
   if (!last) throw new Error('PR ' + pr + ' has no report')
@@ -366,11 +397,14 @@ function comment(pr, deps) {
 
 function main(argv, deps = defaults()) {
   const [command, ...rest] = argv
+  const at = command === 'history' ? rest.indexOf('--pushed') : -1
+  const pushed = at < 0 ? null : rest.splice(at, 2)[1] ?? ''
   const prs = rest.filter(a => a !== '--fresh')
 
-  if (!prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] | record <PR> < findings.json | report <PR>... | comment <PR>')
-  if (command === 'history') return JSON.stringify(history(prs[0], { fresh: rest.includes('--fresh') }, deps), null, 2) + '\n'
+  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | comment <PR>')
+  if (command === 'history') return JSON.stringify(history(prs[0], { fresh: rest.includes('--fresh'), pushed }, deps), null, 2) + '\n'
   if (command === 'report') return report(prs, deps)
+  if (command === 'decisions') return JSON.stringify(decisions(prs, deps), null, 2) + '\n'
   if (command === 'comment') return comment(prs[0], deps)
   if (command !== 'record') throw new Error('unknown command ' + command)
 
@@ -388,4 +422,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { history, record, report, comment, verdict }
+module.exports = { history, record, report, decisions, comment, verdict, main }
