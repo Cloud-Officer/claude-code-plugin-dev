@@ -116,6 +116,10 @@ describe('impact lines', () => {
     assert.deepEqual(impacts(null), [])
   })
 
+  it('still reads an impact after a comment that is never closed', () => {
+    assert.deepEqual(impacts('## Impact\n<!-- a --><!-- b\n- **Risk controls:** dose check\n'), ['risk'])
+  })
+
   it('reads the sub-bullets of a combined PR', () => {
     assert.deepEqual(impacts('## Impact\r\n\r\n- **Interfaces / API:**\r\n  - **#1:** none\r\n  - **#2:** new field\r\n- **Database / migration:**\r\n  - **#1:** none\r\n'), ['interfaces'])
   })

@@ -37,8 +37,13 @@ const isTest = file => TEST_DIR.test(file) || TEST_FILE.test(path.posix.basename
 const isManifest = file => MANIFEST.test(path.posix.basename(file))
 const isPassive = file => !isManifest(file) && !PROMPT.test(file) && !NOT_DOC.test(file) && (DOC.test(file) || ASSET.test(file) || COPY.test(file))
 
+function withoutComments(text) {
+  const [before, ...rest] = text.split('<!--')
+  return before + rest.map(part => (part.includes('-->') ? part.slice(part.indexOf('-->') + 3) : part)).join('')
+}
+
 function impacts(body) {
-  const text = String(body ?? '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  const text = withoutComments(String(body ?? '').replace(/\r/g, ''))
   const section = /^## Impact[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? ''
   const found = []
   let label = null
