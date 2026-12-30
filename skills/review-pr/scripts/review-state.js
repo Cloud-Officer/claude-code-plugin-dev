@@ -18,7 +18,7 @@ const TAG = /^(?:ticket T\d+|bug|conflict|CI)$/
 const PROSE_REF = /[\w/-]+\.[A-Za-z]\w*:\d+/
 const FIRST_STEPS = ['review', 'ticket', 'design', 'conventions', 'ci']
 const FOLLOW_UP_STEPS = ['earlier', 'fix-diff', 'ci']
-const OUTCOMES = new Set(['accepted', 'fixed', 'left', 'skipped'])
+const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const MAX_SHOULD_FIX = 8
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 4
@@ -29,11 +29,14 @@ function defaults() {
   return {
     git: args => run('git', args),
     gh: args => run('gh', args),
-    env: process.env,
     now: () => new Date().toISOString(),
     stateDir: path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'co-dev', 'review-pr'),
   }
 }
+
+const isPr = id => /^\d+$/.test(id)
+const isBranch = id => !isPr(id) && BRANCH.test(id) && !id.includes('..')
+const headerFor = id => (isPr(id) ? HEADER : HEADER.replace('| PR |', '| Branch |'))
 
 function attempt(fn, fallback = null) {
   try {
@@ -141,21 +144,41 @@ function postedReviews(view, viewer) {
   return posted.filter(p => p.at && SHA.test(p.head ?? '') && holdsReport(p.entry) && trusted(p.entry)).map(p => ({ source: 'GitHub', at: p.at, head: p.head, report: p.entry.body }))
 }
 
+function readTarget(id, deps) {
+  if (isPr(id)) return JSON.parse(deps.gh(['pr', 'view', id, '--json', 'number,author,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,reviews,comments']))
+
+  const base = deps.git(['symbolic-ref', 'refs/remotes/origin/HEAD']).trim()
+  const baseRefName = base.replace('refs/remotes/origin/', '')
+  deps.git(['fetch', '--quiet', 'origin', 'refs/heads/' + baseRefName])
+  return { number: id, baseRefName, baseRefOid: deps.git(['rev-parse', base]).trim(), headRefOid: deps.git(['rev-parse', '--verify', 'refs/heads/' + id]).trim() }
+}
+
+function localReviews(id, view, deps) {
+  const isReviewOf = last => last && attempt(() => deps.git(['merge-base', '--is-ancestor', last.head, view.headRefOid])) !== null
+  const own = load(deps, id, 'last')
+  if (!isPr(id)) return isReviewOf(own) ? [own] : []
+
+  const branch = !view.isCrossRepository && isBranch(view.headRefName ?? '') ? load(deps, view.headRefName, 'last') : null
+  return [own, isReviewOf(branch) ? branch : null].filter(Boolean)
+}
+
 function history(pr, options, deps) {
-  const view = JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'number,url,author,baseRefName,baseRefOid,headRefOid,reviews,comments']))
+  const id = String(pr)
+  const view = readTarget(id, deps)
   const head = view.headRefOid
 
   if (!SHA.test(head)) throw new Error('PR ' + pr + ' has no valid head commit')
   if (options.pushed && options.pushed !== head) throw new Error('GitHub does not show the pushed commit ' + options.pushed + ' on PR ' + pr + ' yet, only ' + head)
 
-  deps.git(['fetch', '--quiet', 'origin', 'refs/pull/' + pr + '/head'])
-  deps.git(['fetch', '--quiet', 'origin', 'refs/heads/' + view.baseRefName])
+  if (isPr(id)) {
+    deps.git(['fetch', '--quiet', 'origin', 'refs/pull/' + pr + '/head'])
+    deps.git(['fetch', '--quiet', 'origin', 'refs/heads/' + view.baseRefName])
+  }
 
-  const viewer = attempt(() => deps.gh(['api', 'user', '--jq', '.login']).trim())
-  const local = load(deps, pr, 'last')
-  const known = options.fresh ? [] : [...postedReviews(view, viewer), ...(local ? [{ ...local, source: 'this machine' }] : [])]
+  const viewer = isPr(id) ? attempt(() => deps.gh(['api', 'user', '--jq', '.login']).trim()) : null
+  const known = options.fresh ? [] : [...postedReviews(view, viewer), ...localReviews(id, view, deps).map(local => ({ ...local, source: 'this machine' }))]
   const last = known.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]
-  const state = { pr: Number(pr), url: view.url, head, mode: last ? 'follow-up' : 'first' }
+  const state = { pr: isPr(id) ? Number(id) : id, head, base: view.baseRefOid, mode: last ? 'follow-up' : 'first' }
 
   if (last) {
     if (attempt(() => deps.git(['cat-file', '-e', last.head + '^{commit}'])) === null) attempt(() => deps.git(['fetch', '--quiet', 'origin', last.head]))
@@ -291,7 +314,7 @@ function record(pr, findings, deps) {
 
 function verdict(findings, state) {
   const statuses = (findings.items ?? []).filter(i => i.status !== 'out of scope').map(i => i.status)
-  const steps = state.mode === 'follow-up' ? FOLLOW_UP_STEPS : FIRST_STEPS
+  const steps = (state.mode === 'follow-up' ? FOLLOW_UP_STEPS : FIRST_STEPS).map(step => (step === 'ci' && typeof state.pr === 'string' ? 'conflict' : step))
   const missing = steps.filter(step => !(findings.done ?? []).includes(step))
   const job = statuses.includes('not met') ? 'No' : !statuses.length || statuses.includes("can't tell") ? "Can't confirm" : 'Yes'
   const clean = (findings.fixes ?? []).some(f => !f.tag.startsWith('ticket ')) ? 'No' : missing.length || findings.unfinished ? "Can't confirm" : 'Yes'
@@ -364,14 +387,14 @@ function report(prs, deps) {
     const result = verdict(findings, state)
     const row = '| ' + [pr, findings.ticket || 'none', result.job, result.clean, '**' + result.merge + '**'].join(' | ') + ' |'
     const body = section(findings, state, result, numbering)
-    const single = [HEADER, '| --- | --- | --- | --- | --- |', row, '', body].join('\n')
+    const single = [headerFor(pr), '| --- | --- | --- | --- | --- |', row, '', body].join('\n')
 
     rows.push(row)
     sections.push(body)
     save(deps, pr, 'last', { at: deps.now(), head: state.head, report: single })
   }
 
-  return [HEADER, '| --- | --- | --- | --- | --- |', ...rows, '', sections.join('\n\n')].join('\n') + '\n'
+  return [headerFor(prs[0]), '| --- | --- | --- | --- | --- |', ...rows, '', sections.join('\n\n')].join('\n') + '\n'
 }
 
 function decisions(prs, deps) {
@@ -392,35 +415,23 @@ function decisions(prs, deps) {
 }
 
 function comment(pr, deps) {
+  if (!isPr(pr)) throw new Error('a branch has no PR to comment on')
   const last = load(deps, pr, 'last')
   if (!last) throw new Error('PR ' + pr + ' has no report')
   return last.report + '\n\n<!-- co-dev:review-pr head=' + last.head + ' -->\n'
-}
-
-function outcome(pr, value, deps) {
-  if (!OUTCOMES.has(value)) throw new Error('outcome must be ' + [...OUTCOMES].join(', '))
-  if (value === 'skipped') {
-    if (String(deps.env?.WORK_ISSUE_REVIEW ?? '').trim().toLowerCase() !== 'off') throw new Error('a review is skipped only when WORK_ISSUE_REVIEW is off')
-    return { pr: Number(pr), url: JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'url'])).url, outcome: value }
-  }
-  const state = load(deps, pr, 'history')
-  if (!state) throw new Error('PR ' + pr + ' has no review to close')
-  return { pr: Number(pr), url: state.url, outcome: value }
 }
 
 function main(argv, deps = defaults()) {
   const [command, ...rest] = argv
   const at = command === 'history' ? rest.indexOf('--pushed') : -1
   const pushed = at < 0 ? null : rest.splice(at, 2)[1] ?? ''
-  const closing = command === 'outcome' ? rest.splice(1, 1)[0] : null
   const prs = rest.filter(a => a !== '--fresh')
 
-  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | outcome <PR> accepted|fixed|left|skipped | comment <PR>')
+  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !(prs.every(isPr) || (prs.every(isBranch) && pushed === null)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR|branch> [--fresh] | history <PR> --pushed <commit> | record <PR|branch> < findings.json | report <PR|branch>... | decisions <PR|branch>... | comment <PR>; PRs and branches are never mixed')
   if (command === 'history') return JSON.stringify(history(prs[0], { fresh: rest.includes('--fresh'), pushed }, deps), null, 2) + '\n'
   if (command === 'report') return report(prs, deps)
   if (command === 'decisions') return JSON.stringify(decisions(prs, deps), null, 2) + '\n'
   if (command === 'comment') return comment(prs[0], deps)
-  if (command === 'outcome') return JSON.stringify(outcome(prs[0], closing, deps), null, 2) + '\n'
   if (command !== 'record') throw new Error('unknown command ' + command)
 
   const found = record(prs[0], JSON.parse(fs.readFileSync(0, 'utf8')), deps)
@@ -437,4 +448,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { history, record, report, decisions, comment, outcome, verdict, main }
+module.exports = { history, record, report, decisions, comment, verdict, main }

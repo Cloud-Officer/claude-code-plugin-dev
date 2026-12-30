@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 'use strict'
 
+const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 
 const LEVELS = ['low', 'medium', 'high', 'xhigh']
 const SHA = /^[0-9a-f]{40}$/
+const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const MAX_LINES = 300
 const MAX_CALLERS = 2
 const MAX_BUFFER = 256 * 1024 * 1024
@@ -29,8 +31,11 @@ const DECLARATION = /(?:^|[\s(])(?:function\*?|def|class|module|interface|struct
 
 function defaults() {
   const run = (file, args) => execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: MAX_BUFFER })
-  return { git: args => run('git', args), gh: args => run('gh', args), env: process.env }
+  return { git: args => run('git', args), gh: args => run('gh', args), env: process.env, read: file => fs.readFileSync(file, 'utf8') }
 }
+
+const isPr = id => /^\d+$/.test(id)
+const isBranch = id => !isPr(id) && BRANCH.test(id) && !id.includes('..')
 
 const words = file => file.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/)
 const isTest = file => TEST_DIR.test(file) || TEST_FILE.test(path.posix.basename(file))
@@ -110,15 +115,40 @@ function callers(git, head, symbol, own) {
   return [...files]
 }
 
-function pick(pr, deps = defaults()) {
+function changeRecord(branch, deps) {
+  const file = path.join(deps.git(['rev-parse', '--path-format=absolute', '--git-common-dir']).trim(), 'co-dev', 'change-records', branch + '.md')
+  try {
+    return deps.read(file)
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function readTarget(id, { issues, feature }, deps) {
+  if (isPr(id)) {
+    const view = JSON.parse(deps.gh(['pr', 'view', id, '--json', 'title,body,baseRefOid,headRefOid']))
+    return { base: view.baseRefOid, head: view.headRefOid, bodies: [view.body], isFeature: /^feat\b/i.test(view.title ?? '') || /^\s*[-*] \[x\] New feature/im.test(view.body ?? '') }
+  }
+
+  const base = deps.git(['rev-parse', deps.git(['symbolic-ref', 'refs/remotes/origin/HEAD']).trim()]).trim()
+  const head = deps.git(['rev-parse', '--verify', 'refs/heads/' + id]).trim()
+  const missing = issues.filter(branch => changeRecord(branch, deps) === null)
+  if (missing.length) throw new Error('no change record for ' + missing.join(', '))
+
+  return { base, head, bodies: (issues.length ? issues : [id]).map(branch => changeRecord(branch, deps)), isFeature: feature || /^feat\b/im.test(deps.git(['log', '--format=%s', base + '..' + head])) }
+}
+
+function pick(pr, deps = defaults(), options = {}) {
+  const id = String(pr)
   const override = String(deps.env.WORK_ISSUE_REVIEW ?? '').trim().toLowerCase()
-  if (LEVELS.includes(override)) return { pr: Number(pr), level: override, reasons: ['WORK_ISSUE_REVIEW is ' + override] }
+  if (LEVELS.includes(override)) return { pr: isPr(id) ? Number(id) : id, level: override, reasons: ['WORK_ISSUE_REVIEW is ' + override] }
   if (override && override !== 'off') throw new Error('WORK_ISSUE_REVIEW must be off, ' + LEVELS.join(', '))
 
-  const view = JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'title,body,baseRefOid,headRefOid']))
-  if (!SHA.test(view.baseRefOid) || !SHA.test(view.headRefOid)) throw new Error('PR ' + pr + ' has no valid base or head commit')
+  const { base, head, bodies, isFeature } = readTarget(id, { issues: [], feature: false, ...options }, deps)
+  if (!SHA.test(base) || !SHA.test(head)) throw new Error((isPr(id) ? 'PR ' : 'branch ') + id + ' has no valid base or head commit')
 
-  const range = [deps.git(['merge-base', view.baseRefOid, view.headRefOid]).trim(), view.headRefOid]
+  const range = [deps.git(['merge-base', base, head]).trim(), head]
   const changes = numstat(deps.git, range)
   const respaced = new Map(numstat(deps.git, range, ['-b', '--ignore-blank-lines']).map(c => [c.file, c.lines]))
   const isFormatting = c => !c.binary && c.lines > 0 && !respaced.get(c.file) && !INDENTED.test(c.file)
@@ -127,21 +157,21 @@ function pick(pr, deps = defaults()) {
   const hits = []
   const hit = (level, reason) => hits.push({ level, reason })
 
-  for (const label of impacts(view.body)) hit(IMPACT[label], 'the PR body states an impact on ' + label)
+  for (const label of new Set(bodies.flatMap(impacts))) hit(IMPACT[label], 'the ' + (isPr(id) ? 'PR body' : 'change record') + ' states an impact on ' + label)
   for (const { file } of product) {
     if (MIGRATION.test(file)) hit('xhigh', 'migration or schema: ' + file)
     if (words(file).some(w => SENSITIVE.has(w))) hit('xhigh', 'security or privacy path: ' + file)
     if (API_SPEC.test(file)) hit('high', 'API definition: ' + file)
   }
   for (const { file } of code) if (isManifest(file)) hit('high', 'dependency file: ' + file)
-  if (/^feat\b/i.test(view.title ?? '') || /^\s*[-*] \[x\] New feature/im.test(view.body ?? '')) hit('high', 'new feature')
+  if (isFeature) hit('high', 'new feature')
 
   const lines = product.reduce((sum, c) => sum + c.lines, 0)
   if (lines > MAX_LINES) hit('high', lines + ' changed lines')
 
   if (!hits.length) {
     for (const [symbol, own] of changedSymbols(deps.git, range, product.map(c => c.file))) {
-      const used = callers(deps.git, view.headRefOid, symbol, own)
+      const used = callers(deps.git, head, symbol, own)
       if (used.length <= MAX_CALLERS) continue
       hit('high', symbol + ' is used in ' + used.length + ' other files')
       break
@@ -151,14 +181,16 @@ function pick(pr, deps = defaults()) {
   if (!hits.length) hit(changes.length && !code.length ? 'low' : 'medium', changes.length && !code.length ? 'only docs, copy, assets or formatting' : 'contained change')
 
   const level = LEVELS[Math.max(...hits.map(h => LEVELS.indexOf(h.level)))]
-  return { pr: Number(pr), level, reasons: hits.filter(h => h.level === level).map(h => h.reason) }
+  return { pr: isPr(id) ? Number(id) : id, level, reasons: hits.filter(h => h.level === level).map(h => h.reason) }
 }
 
 if (require.main === module) {
   try {
     const args = process.argv.slice(2)
-    if (args.length !== 1 || !/^\d+$/.test(args[0])) throw new Error('usage: review-level.js <PR>')
-    process.stdout.write(JSON.stringify(pick(args[0]), null, 2) + '\n')
+    const feature = args.includes('--feature')
+    const [id = '', ...issues] = args.filter(a => a !== '--feature')
+    if (!(isPr(id) ? !issues.length && !feature : [id, ...issues].every(isBranch))) throw new Error('usage: review-level.js <PR> | <branch> [<issue branch>...] [--feature]')
+    process.stdout.write(JSON.stringify(pick(id, defaults(), { issues, feature }), null, 2) + '\n')
   } catch (error) {
     process.stderr.write(error.message + '\n')
     process.exitCode = 1

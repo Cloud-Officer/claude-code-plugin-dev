@@ -109,6 +109,54 @@ describe('review level', () => {
   })
 })
 
+describe('review level of a branch without a PR', () => {
+  let records
+  const runBranch = (after, options, message = 'Fix #1: x') => {
+    const base = write({ 'a.js': 'x\n' })
+    git('update-ref', 'refs/remotes/origin/master', base)
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master')
+    git('checkout', '-q', '-b', 'issue-1')
+    write(after)
+    git('commit', '-q', '--amend', '-m', message)
+    const read = file => {
+      const name = path.basename(file, '.md')
+      if (!(name in records)) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return records[name]
+    }
+    return pick('issue-1', { env, read, git: args => git(...args), gh: () => assert.fail('no PR to read') }, options)
+  }
+
+  beforeEach(() => {
+    records = {}
+  })
+
+  it('reads the impact from the change record', () => {
+    records['issue-1'] = impact({ 'Database / migration': 'new column' })
+    const found = runBranch({ 'a.js': 'y\n' })
+    assert.deepEqual([found.pr, found.level, found.reasons], ['issue-1', 'xhigh', ['the change record states an impact on database']])
+  })
+
+  it('falls back to the diff without a record', () => {
+    assert.equal(runBranch({ 'a.js': 'y\n' }).level, 'medium')
+  })
+
+  it('is high for a Feat commit or a feature ticket', () => {
+    assert.equal(runBranch({ 'a.js': 'y\n' }, {}, 'Feat #1: x').level, 'high')
+    git('checkout', '-q', 'master')
+    git('branch', '-q', '-D', 'issue-1')
+    assert.equal(runBranch({ 'a.js': 'z\n' }, { feature: true }).level, 'high')
+  })
+
+  it('reads every record of a combined branch and refuses a missing one', () => {
+    records['issue-2'] = impact()
+    records['issue-3'] = impact({ 'Risk controls / safety': 'dose check' })
+    assert.equal(runBranch({ 'a.js': 'y\n' }, { issues: ['issue-2', 'issue-3'] }).level, 'xhigh')
+    git('checkout', '-q', 'master')
+    git('branch', '-q', '-D', 'issue-1')
+    assert.throws(() => runBranch({ 'a.js': 'z\n' }, { issues: ['issue-2', 'issue-9'] }), /no change record for issue-9/)
+  })
+})
+
 describe('impact lines', () => {
   it('ignores none, placeholders, comments and other sections', () => {
     assert.deepEqual(impacts(impact({ 'Database / migration': 'None.', 'SOUP (dependencies)': '[none or what]' }) + '\n- **Risk:** yes'), [])

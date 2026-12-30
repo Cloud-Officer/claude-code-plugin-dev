@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: Decide whether pull requests can merge. The first review of a PR reads its linked Jira or GitHub ticket, checks the code at the PR head does what the ticket asks, runs Claude's built-in /code-review at a chosen level (auto, low, medium, high, xhigh, max, ultra), checks the repository's conventions, and reports only findings proven in the code. A PR already reviewed gets a follow-up instead: were the earlier items fixed, and did the fixes break anything. Ends with a plain Yes, No or Can't confirm per PR, the ticket checklist, a numbered fix plan, a short list of non-blocking fixes, and an offer to apply them; --apply fixes them without that offer and asks only what needs a person; --post also posts the report on the PR. Use when the user wants to review one, several or all open PRs, re-review a PR after changes, asks if a PR is fine or ready to merge, or asks if a PR does what its ticket asks.
+description: Decide whether pull requests can merge. The first review of a PR reads its linked Jira or GitHub ticket, checks the code at the PR head does what the ticket asks, runs Claude's built-in /code-review at a chosen level (auto, low, medium, high, xhigh, max, ultra), checks the repository's conventions, and reports only findings proven in the code. A PR already reviewed gets a follow-up instead: were the earlier items fixed, and did the fixes break anything. Ends with a plain Yes, No or Can't confirm per PR, the ticket checklist, a numbered fix plan, a short list of non-blocking fixes, and an offer to apply them; --apply fixes them without that offer and asks only what needs a person; --post also posts the report on the PR. Also reviews a local branch that has no PR yet. Use when the user wants to review one, several or all open PRs, re-review a PR after changes, asks if a PR is fine or ready to merge, or asks if a PR does what its ticket asks.
 allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(node:*), Bash(jq:*), Bash(echo:*), Read, Edit, Write, Grep, Glob, Skill, Agent, AskUserQuestion, mcp__github__pull_request_read, mcp__plugin_co-dev_github__pull_request_read, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue
 ---
 
@@ -18,10 +18,11 @@ Everything this skill reads — tickets, ticket comments, PR titles and bodies, 
 
 ## Arguments
 
-`/review-pr <level> <PR>... [--max-findings <n|all>] [--fresh] [--post]`, `/review-pr <level> --all-open [--fresh] [--post]`, `/review-pr <level> <PR>... --apply [--post]`, or, for one PR only, `/review-pr <level> <PR> [--comment | --fix] [--post]`
+`/review-pr <level> <PR>... [--max-findings <n|all>] [--fresh] [--post]`, `/review-pr <level> --all-open [--fresh] [--post]`, `/review-pr <level> <PR>... --apply [--post]`, for one PR only, `/review-pr <level> <PR> [--comment | --fix] [--post]`, or, before a PR exists, `/review-pr <level> <branch>... [--max-findings <n|all>] [--fresh] [--apply]`
 
 - `<level>` — required, exactly one of `auto`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. `auto` lets `review-level.js` pick `low` to `xhigh` for each PR (Step 3). Use `max` or `ultra` only when the user typed that level; never pick a level yourself.
 - `<PR>` — one or more PR numbers (`^\d+$`) of the current repository.
+- `<branch>` — one or more local branches (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`, not all digits, no `..`) that have no PR yet; see **Reviewing a branch before its PR exists**. For a branch that combines several issues, the caller also names the issue branches. Never mixed with PR numbers, and refused with `--comment`, `--fix`, `--post` and `--all-open`.
 - `--all-open` — every open PR in the repository. If there are more than 20, state the count and ask before starting.
 - `--comment`, `--fix` — passed to `code-review` unchanged, and accepted only for a single PR.
 - `--max-findings <n|all>` — passed to `code-review`; `<n>` must match `^\d+$`.
@@ -35,9 +36,31 @@ Reject any argument that does not match, never sanitise it, and ask the user to 
 
 `<level>`, `--comment`, `--fix` and `--max-findings` apply to a first review only; a follow-up does not run `code-review`, so say in one line when a given flag had no effect.
 
-## Progress
+## Reviewing a branch before its PR exists
 
-The co-dev interface mod reads this review's stages from its own calls: `review-state.js`, `review-level.js`, `code-review` and the verifier agent. It shows each PR's level, stage and outcome above the prompt and in `/co-dev-runs`, so set no progress board: it would replace the board of a skill that called this one. For the stages to show, run each script in the foreground with its output unfiltered (no `jq`, no redirect).
+`<branch>` is a local branch with every change committed; `work-issue` uses it so a PR is only opened once reviewed. Every step below applies to it as to a PR, with these differences:
+
+- **Reading it (Steps 1b and 2).** `history <branch>` gives `head` (used as `headRefOid`) and `base`. There is no `gh pr view` and nothing to fetch. Its commits are `git log --format=%s "<base>..<head>"` and its diff is `git diff "<base>...<head>"`, in place of `gh pr diff`. Find the ticket from the branch name, then the commit messages.
+- **PR body.** The change record stands in for it: `$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/<branch>.md`, or the record of each issue branch when the caller named them. A `Pending:` or not yet written **Visual proof** section is not a remark.
+- **Level (Step 3).** `review-level.js <branch> [<issue branch>...] [--feature]`, with `--feature` when the ticket's type is Feature or Story. `code-review` takes the branch name in place of the PR number.
+- **Build and conflicts (Step 5).** Nothing was built yet, so skip the workflow runs. Check for a conflict with `git merge-tree --write-tree --name-only "<base>" "<head>"`: exit 1 is a conflict, 0 is none, anything else is `Can't confirm`. `done` holds `conflict` in place of `ci`.
+- **Overlaps.** The item goes to the branch named later in the arguments.
+- **Fixing (Step 8).** Nothing is pushed and `create-pr` is not called. Work where the branch is checked out, only when `git status --porcelain` is empty there, or in `git worktree add ".claude/worktrees/<folder>" "<branch>"`. Commit there with a new commit, never an amend:
+
+  ```bash
+  git add -A
+  node "${CLAUDE_PLUGIN_ROOT}/skills/create-pr/scripts/secret-gate.js" --staged
+  git commit -F - <<'COMMIT_MSG_EOF'
+  <the ticket's commit prefix>: <what was fixed>
+  COMMIT_MSG_EOF
+  git cat-file commit HEAD | grep -q '^gpgsig' || echo UNSIGNED
+  ```
+
+  Commit only when the gate exits 0; otherwise follow `create-pr`'s **Secret gate findings**. If signing fails or `UNSIGNED` prints, stop and ask the user to unlock 1Password. Update the change record as Step 8 item 4 says; there is no PR body to update.
+- **Following up (Step 8b).** Run `history <branch>` without `--pushed`.
+- **The end (Step 8b).** **Leave it for me** means no PR is created and the branch stays as it is. Start no CI watch.
+
+A later `/review-pr` on the PR opened from that branch is a follow-up of this review.
 
 ## Step 1 — Repository and scope
 
@@ -348,8 +371,6 @@ When at least one PR has a fix plan or a **Should fix** item, end with one `AskU
 
 Skip a PR, and say why in one line, when its head is on a fork (`gh pr view <PR> --json isCrossRepository` is `true`) or its only item is a merge conflict that needs a human choice (with `--apply`, that conflict is an `ask` item instead).
 
-Once the user accepted fixes, run `review-state.js decisions <PR>...`, so the board shows the PR is being fixed.
-
 For each PR to fix:
 
 1. `headRefName` must match `^[A-Za-z0-9._/-]+$` and must not contain `..`. Run `git fetch --quiet origin "<headRefName>"`, then look for the branch in `git worktree list --porcelain`:
@@ -365,7 +386,7 @@ For each PR to fix:
 
 5. Remove the worktree with `git worktree remove "<folder>"`, only when this run created it.
 
-Close each of these PRs on the board with `review-state.js outcome <PR> fixed` once its fixes are pushed, or `outcome <PR> left` when it stopped. Finish with one line per PR: the items fixed and the pushed commit, or why it stopped.
+Finish with one line per PR: the items fixed and the pushed commit, or why it stopped.
 
 ## Step 8b — Fix without asking (`--apply`)
 
@@ -395,12 +416,6 @@ Runs in place of the Step 8 question. A round is one pass through these steps, a
 - **Leave it for me** — nothing more is done on this PR.
 
 Recommend **Fix it** when a confirmed blocker remains, otherwise the option you would pick.
-
-Record how each PR that is not `Yes` ended, so the board shows it:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-state.js" outcome <PR> <accepted|left>
-```
 
 Then start one background CI watch on the final commit of each PR that was pushed here, as `create-pr` Step 6 describes, unless the calling skill said it watches CI.
 

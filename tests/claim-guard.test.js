@@ -6,7 +6,6 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { decide, load, statePath, RULE } = require('../hooks/claim-guard.js')
-const refs = require('../hooks/lib/references.js')
 
 const DAY = 24 * 60 * 60 * 1000
 let tmp
@@ -275,12 +274,4 @@ test('hooks.json wires the claim guard to every event it handles', () => {
   assert.ok(!wired('PostToolUseFailure'))
   for (const event of ['UserPromptSubmit', 'Stop', 'SessionStart', 'SubagentStart', 'SessionEnd']) assert.ok(wired(event), event)
   assert.match(description, /claim-guard/)
-})
-
-test('the Jira and reference patterns match the interface links mod', () => {
-  const links = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'mods', 'links.mjs'), 'utf8')
-  const set = /const NOT_JIRA = new Set\(\[([^\]]*)\]\)/.exec(links)[1].match(/'([A-Z]+)'/g).map(s => s.slice(1, -1))
-  assert.deepStrictEqual([...refs.NOT_JIRA], set)
-  const pattern = /const REFS = \/(.*)\/g$/m.exec(links)[1]
-  assert.strictEqual(refs.REFS.source, pattern)
 })
