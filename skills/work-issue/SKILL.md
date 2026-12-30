@@ -112,13 +112,14 @@ Detect the tracker once (`gh repo view --json hasIssuesEnabled --jq '.hasIssuesE
 
 **Unlock 1Password now, while the user is here.** When any issue of the batch may touch the UI, run step 1's `proof.js broker warm` before anything else, as described there.
 
+**Let the agents check their screens** (every repository, web included). When `proof.js config` reports `"enabled": true`, pass `proofGuide: "${CLAUDE_PLUGIN_ROOT}/skills/work-issue/SKILL.md"`: each agent then follows step 7b right after its code, taking turns on the one simulator, emulator or browser. Otherwise leave it out.
+
 **Prepare the build once, before any agent runs** (Gradle and Xcode repositories; skip for the rest). Every command here has a `timeout -k` and saves its log, like any build:
 
 1. **Warm the shared build cache** on the default branch, in the main checkout, so every worktree's first build is mostly cache hits: `./gradlew assemble<Variant> --build-cache` (the variant the tests use, `PROOF_ANDROID_VARIANT` when set). Time it: that is the cold build. Xcode keeps its DerivedData per path, so it gains nothing here; the single lane below is what keeps it warm.
 2. **Detect the test rules once** and pass them as `testRules`. For Gradle, `./gradlew test<Variant>UnitTest --dry-run` lists every task the test task drags in; each finalizer that runs other variants' suites (`jacocoTestReport`, coverage merges) becomes an `-x <task>` the agents add to every test run. Write the rule as one plain line per tool, for example `Gradle: ./gradlew testGoogleBetaDebugUnitTest --tests <Class> --build-cache -x jacocoTestReport`. For xcodebuild, name the scheme, destination and test plan for `-only-testing:`.
 3. **Choose the lanes.** A Gradle or Xcode batch runs in one lane by default (`maxLanes: 1`): one warm worktree that builds each issue incrementally beats several cold builds competing for the CPU. Fan out (`maxLanes` up to `maxParallel`) only when step 1's cold build took under 2 minutes, or when the batch holds a `solo` issue. Other repositories keep the default (`maxLanes` = `maxParallel`).
-4. **Let the agents check their screens.** When `proof.js config` reports `"enabled": true`, pass `proofGuide: "${CLAUDE_PLUGIN_ROOT}/skills/work-issue/SKILL.md"`: each agent then follows step 7b right after its code, taking turns on the one simulator, emulator or browser. Otherwise leave it out.
-5. **Name the proof build** as `proofBuild` when `proof.js config` reports proof enabled and a mobile platform: the command that builds the installable app from the test build's output, such as `./gradlew assembleGoogleBetaDebug --build-cache` or `xcodebuild build -scheme <PROOF_IOS_SCHEME> -configuration <PROOF_IOS_CONFIG> -destination 'platform=iOS Simulator,name=<PROOF_IOS_DEVICE>'`.
+4. **Name the proof build** as `proofBuild` when `proof.js config` reports proof enabled and a mobile platform: the command that builds the installable app from the test build's output, such as `./gradlew assembleGoogleBetaDebug --build-cache` or `xcodebuild build -scheme <PROOF_IOS_SCHEME> -configuration <PROOF_IOS_CONFIG> -destination 'platform=iOS Simulator,name=<PROOF_IOS_DEVICE>'`.
 
 ### P2 — Launch the workflow
 
@@ -134,8 +135,8 @@ Workflow({
     maxLanes: <MAX_LANES>,          // optional, P1 step 3; defaults to maxParallel
     testRules: "<TEST_RULES>",      // optional, P1 step 2
     swiftRulesDir: "${CLAUDE_PLUGIN_ROOT}/skills/xcode/references",   // read by agents that write Swift
-    proofGuide: "${CLAUDE_PLUGIN_ROOT}/skills/work-issue/SKILL.md",   // only when the proof is enabled, P1 step 4
-    proofBuild: "<PROOF_BUILD>",    // optional, P1 step 5
+    proofGuide: "${CLAUDE_PLUGIN_ROOT}/skills/work-issue/SKILL.md",   // only when the proof is enabled, P1
+    proofBuild: "<PROOF_BUILD>",    // optional, P1 step 4
     issues: [ { ref: "123", tracker: "github" }, { ref: "124", tracker: "github" } ]   // tracker: exactly "github" or "jira", lowercase — the workflow tests it with === 'jira'
   }
 })
@@ -181,7 +182,7 @@ Present a compact per-issue summary from `results`: outcome, branch, `test_statu
 
 **Before P3b, take what P3c, P4 and P5 need out of the worktrees** for each successful result whose `branch` passed the check:
 
-- **Change record:** when `change_record` is not the canonical path (`$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/<branch>.md`), the agent's isolated worktree could not write there and used its scratchpad: copy that file to the canonical path, so `create-pr` finds it.
+- **Change record:** when `change_record` is not the canonical path (`$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/<branch>.md`), the agent's isolated worktree could not write there and used its scratchpad: copy that file to the canonical path, so `create-pr` finds it. Do it for each parked result with a `coded` commit too, before relaunching it: the next agent updates that record.
 - **Proof artifact:** when `proof_artifact` is set, `proof.js artifact keep --branch <branch> --sha <proof_artifact.sha> <proof_artifact.path>` copies it into `<git-common-dir>/co-dev/proof-artifacts/<branch>/<sha>/`, where it survives the worktree's removal; keep the path it returns for P3c.
 
 ### P3b — Remove the batch's worktrees
@@ -564,10 +565,10 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
       7. Release the lock with `proof.js lock release --plan <plan>`, also when the login fails.
 
       Never write a password, a code or a link into the PR, the issue, a log or the summary.
-   4. **Capture.** For a long path the repository runs again and again (guest sign-up, the magic-link login, a cold-start deep link), use its flow script instead of replaying it tap by tap: `proof.js flow list` names the `.co-dev/proof-flows/<name>.sh` scripts on the default branch, and `proof.js flow run <name> [args]` runs that default-branch copy (never the branch under review) with a timeout and its output kept out of the log; a non-zero `status` is a `screen-unreachable` or `login-failed` failure, not a reason to replay it by hand. Otherwise navigate as a user would, never by guessed coordinates (the `xcode` skill's interaction rules apply), and save each screen as `<plan>-<nn>-<short-name>.png` in a scratchpad folder:
+   4. **Capture.** For a long path the repository runs again and again (guest sign-up, the magic-link login, a cold-start deep link), use its flow script instead of replaying it tap by tap: `proof.js flow list` names the `.co-dev/proof-flows/<name>.sh` scripts on the default branch, and `proof.js flow run <name> [args]` runs that default-branch copy (never the branch under review) with a timeout and its output kept out of the log; a non-zero `status` is a `screen-unreachable` or `login-failed` failure, not a reason to replay it by hand. Otherwise navigate as a user would, never by guessed coordinates (the `xcode` skill's interaction rules apply), and save each screen as `<plan>-<nn>-<short-name>.png` in the issue's own scratchpad folder, `<scratchpad>/<branch>/`:
       - **iOS:** the `DeviceInteraction*` screenshot, or `xcrun simctl io booted screenshot <file>`.
       - **Android:** `adb exec-out screencap -p > <file>`.
-      - **Web, `password` or `password+totp` login:** one run for every screen of the batch, shots in order: `proof.js capture-web --account <plan> --out <scratchpad folder> --session <scratchpad>/proof-session.json --sign-in <path> [--width 390|1280] <plan>-<nn>-<short-name>=<path>[#<url-encoded script>] ...`. It signs in in its own headless Chrome, typing the TOTP code when the app asks for one, and fails without retrying when the sign-in is rejected. The optional script runs in the page before the capture, to tick a checkbox or open a dialog: target the input itself (`[data-controller~="x"] input[type=checkbox]`), not the element that carries `data-action`. Put `@<branch>` between shots to check out another issue's branch (the dev server reloads it), so one sign-in covers every PR of the batch; return to the default branch afterwards. The `--session` file (mode 600) keeps the cookies, so a later run that redoes a shot reuses them instead of signing in again. `--sign-in` defaults to `PROOF_WEB_SIGN_IN`. Look at every PNG before keeping it.
+      - **Web, `password` or `password+totp` login:** one run for every screen of the batch, shots in order: `proof.js capture-web --account <plan> --out <scratchpad folder> --session <scratchpad folder>/proof-session-<account>.json --sign-in <path> [--width 390|1280] <plan>-<nn>-<short-name>=<path>[#<url-encoded script>] ...`. It signs in in its own headless Chrome, typing the TOTP code when the app asks for one, and fails without retrying when the sign-in is rejected. The optional script runs in the page before the capture, to tick a checkbox or open a dialog: target the input itself (`[data-controller~="x"] input[type=checkbox]`), not the element that carries `data-action`. Put `@<branch>` between shots to check out another issue's branch (the dev server reloads it), so one sign-in covers every PR of the batch, and start each shot's name with its branch; return to the default branch afterwards. The `--session` file (mode 600) keeps the cookies, so a later run that redoes a shot reuses them instead of signing in again. `--sign-in` defaults to `PROOF_WEB_SIGN_IN`. Look at every PNG before keeping it.
       - **Web, email login:** `take_screenshot` with a 390 px wide viewport for mobile layouts, or 1280 px for desktop.
 
       Before keeping a screen, look at it. If it shows what looks like a real person's data (an email, a name or a phone number that is not the test account's), drop it, and say so in the comment. The test backend must hold test data only; a local dev database restored from production does not qualify.

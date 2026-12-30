@@ -697,3 +697,7 @@ test('screens stay valid through tests and docs, and go out of date with the cod
   assert.throws(() => proof.changedSince(dir, '--output=x', fixed), /commit SHAs/)
   fs.rmSync(dir, { recursive: true })
 })
+
+test('waiting for the device answers before a shell call goes to the background', () => {
+  assert.ok(proof.DEVICE_WAIT_S > 0 && proof.DEVICE_WAIT_S < 120)
+})

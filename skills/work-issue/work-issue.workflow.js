@@ -29,19 +29,28 @@ const maxParallel = Number.isFinite(requestedParallel) && requestedParallel > 0 
 const requestedLanes = Number.parseInt(input.maxLanes, 10)
 const maxLanes = Number.isFinite(requestedLanes) && requestedLanes > 0 ? Math.min(requestedLanes, maxParallel) : maxParallel
 const testRules = typeof input.testRules === 'string' ? input.testRules.trim() : ''
-const proofGuide = cleanRulesDir(input.proofGuide, /[\\/]skills[\\/]work-issue[\\/]SKILL\.md$/, 'proofGuide is not an absolute path to skills/work-issue/SKILL.md — ignoring it, so the command checks the screens.')
+const proofGuide = cleanProofGuide(input.proofGuide)
 const proofBuild = typeof input.proofBuild === 'string' ? input.proofBuild.trim() : ''
 
-function cleanRulesDir(raw, tail = /[\\/]skills[\\/]xcode[\\/]references$/, problem = 'swiftRulesDir is not an absolute path to skills/xcode/references — ignoring it, so the Swift rules are not used.') {
+function cleanRulesDir(raw) {
   const dir = String(raw ?? '').trim().replace(/[\\/]+$/, '')
   if (!dir) return ''
   const absolute = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir)
   const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(dir) && !/(^|[\\/])\.\.([\\/]|$)/.test(dir)
-  if (!absolute || !safe || !tail.test(dir)) {
-    log(problem)
+  if (!absolute || !safe || !/[\\/]skills[\\/]xcode[\\/]references$/.test(dir)) {
+    log('swiftRulesDir is not an absolute path to skills/xcode/references — ignoring it, so the Swift rules are not used.')
     return ''
   }
   return dir
+}
+
+function cleanProofGuide(raw) {
+  const file = String(raw ?? '').trim()
+  if (!file) return ''
+  const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(file) && !/(^|[\\/])\.\.([\\/]|$)/.test(file)
+  if (safe && /^(?:\/|[A-Za-z]:[\\/]).*[\\/]skills[\\/]work-issue[\\/]SKILL\.md$/.test(file)) return file
+  log('proofGuide is not an absolute path to skills/work-issue/SKILL.md — ignoring it, so the command checks the screens.')
+  return ''
 }
 
 const swiftRulesDir = cleanRulesDir(input.swiftRulesDir)
@@ -271,11 +280,13 @@ function screenSteps() {
     '   wrong screen found later wastes the tests, the PR and the review.',
     '   Read "Step 7b" of ' + proofGuide + ' and follow it for the shots, the build, the login, the',
     '   capture and the comparison, with these differences because other agents share the machine:',
+    '   - Keep every screen and browser session file of this issue in `<scratchpad>/<your branch>/`, which you create:',
+    '     the scratchpad is shared, and other agents use the same file names.',
     '   - Commit the code first (message as in step 7), so the captured commit is real. Build BEFORE taking the',
     '     device; for a web app, install dependencies first. Load browser or simulator tools with ToolSearch when',
     '     they are deferred.',
     '   - Take your turn: `proof.js device acquire --branch <your branch>` (the script is in `scripts/` next to that',
-    '     file). `{"acquired": false}` means another issue has it: call again, at most 6 times, then defer.',
+    '     file). `{"acquired": false}` means another issue has it: call again, at most 15 times, then defer.',
     '     Hold it only to install, start and capture. Call `acquire` again before each shot or capture run: it',
     '     renews your turn. Stop the web server you started, then `proof.js device release --branch <your branch>`,',
     '     on every path, failures included. `{"released": false}` means your turn had expired: those screens may show',
@@ -290,8 +301,8 @@ function screenSteps() {
     '     failure, or a screen you cannot reach, is not a wrong screen: set `proof_state` to `deferred`, say why in',
     '     `summary`, and go on with step 4. The command checks those screens before the PR.',
     '   - When every screen is right, set `proof_state` to `checked` and `proof_screens` to `{ "sha": <captured',
-    '     commit>, "backend", "device", "plans", "files": [<absolute path of each shrunk file, in your scratchpad>] }`.',
-    '   - Before you return, run `proof.js changed --sha <captured commit> --head HEAD`. When later steps changed a',
+    '     commit>, "backend", "device", "plans", "files": [<absolute path of each shrunk file, in that folder>] }`.',
+    '   - Before you return, run `proof.js changed --sha <captured commit> --head "$(git rev-parse HEAD)"`. When later steps changed a',
     '     file a captured screen shows, check that screen again.',
     '',
   ]
@@ -715,10 +726,11 @@ function buildLanePrompt(lane) {
     '',
     '## Lane rules (they take precedence over the single-issue sections below where they differ)',
     '- Take the issues in the order below. Finish one (committed, or given up) before starting the next.',
-    '- Each issue gets its own branch created fresh from origin/' + defaultBranch + ' (its step 2), its own tests and its',
+    '- Each issue gets its own branch, created fresh from origin/' + defaultBranch + ' by its step 2 (an issue whose step 2',
+    '  says RESUME checks out the branch it already has instead, and never recreates it), its own tests and its',
     '  own commits. Never base one issue\'s branch on another\'s, and never carry a change from one to the next.',
     '- Between issues, after the commit or when giving one up, run `git reset --hard && git clean -fd` before the next',
-    '  `git checkout -b`. Never add `-x` to `git clean`: it deletes the ignored build folders that keep the build warm.',
+    '  issue\'s step 2. Never add `-x` to `git clean`: it deletes the ignored build folders that keep the build warm.',
     '- A blocked issue never stops the lane: record it with `success:false` and its `block_reason`, then go on.',
     '- Run any project-wide lint at most once for the whole lane; for each issue, lint only the files it changed.',
     '- Return `results`: one entry per issue, in this order, with the fields each section asks for.',

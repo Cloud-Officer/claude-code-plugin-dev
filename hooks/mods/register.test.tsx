@@ -446,3 +446,29 @@ test('a review shows its level and stage above the prompt, in the pane and on th
   expect((await pane.find({ type: 'Text', text: /PR #5/ }))?.text).toBe('  … PR #5 [high] code review · new feature')
   await pane.unmount()
 })
+
+test('a review of an existing PR is not a new PR, and it makes way for a board and a new prompt', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const { toasts } = watch(on)
+  const url = 'https://github.com/acme/app/pull/5'
+  const stdout = JSON.stringify({ pr: 5, url, head: 'a'.repeat(40), mode: 'first' }, null, 2)
+  on('tool.call', () => ({ result: { stdout }, text: stdout }))
+  const line = async () => {
+    const ui = await $.ui.mount({ ...band(100), surface: 'terminal' })
+    const text = (await ui.find({ type: 'Text' }))?.text
+    await ui.unmount()
+
+    return text
+  }
+
+  await $.tool.call({ tool: 'Bash', command: 'node review-state.js history 5' })
+  expect(toasts).toEqual([])
+  expect(await line()).toBe('review · PR #5 reading the ticket')
+
+  await $.session.append({ door: 'prompt', origin: { kind: 'user' }, uuid: 'u9', message: { type: 'user', content: [{ type: 'text', text: 'something else' }] } } as never)
+  expect(await line()).toBe(undefined)
+
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --body "runs review-state.js history 5"' })
+  expect(toasts).toEqual(['co-dev: PR opened ' + url])
+})

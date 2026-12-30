@@ -18,7 +18,7 @@ const TAG = /^(?:ticket T\d+|bug|conflict|CI)$/
 const PROSE_REF = /[\w/-]+\.[A-Za-z]\w*:\d+/
 const FIRST_STEPS = ['review', 'ticket', 'design', 'conventions', 'ci']
 const FOLLOW_UP_STEPS = ['earlier', 'fix-diff', 'ci']
-const OUTCOMES = new Set(['accepted', 'left', 'skipped'])
+const OUTCOMES = new Set(['accepted', 'fixed', 'left', 'skipped'])
 const MAX_SHOULD_FIX = 8
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 4
@@ -415,7 +415,7 @@ function main(argv, deps = defaults()) {
   const closing = command === 'outcome' ? rest.splice(1, 1)[0] : null
   const prs = rest.filter(a => a !== '--fresh')
 
-  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | outcome <PR> accepted|left|skipped | comment <PR>')
+  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | outcome <PR> accepted|fixed|left|skipped | comment <PR>')
   if (command === 'history') return JSON.stringify(history(prs[0], { fresh: rest.includes('--fresh'), pushed }, deps), null, 2) + '\n'
   if (command === 'report') return report(prs, deps)
   if (command === 'decisions') return JSON.stringify(decisions(prs, deps), null, 2) + '\n'

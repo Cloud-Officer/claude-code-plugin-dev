@@ -348,6 +348,8 @@ When at least one PR has a fix plan or a **Should fix** item, end with one `AskU
 
 Skip a PR, and say why in one line, when its head is on a fork (`gh pr view <PR> --json isCrossRepository` is `true`) or its only item is a merge conflict that needs a human choice (with `--apply`, that conflict is an `ask` item instead).
 
+Once the user accepted fixes, run `review-state.js decisions <PR>...`, so the board shows the PR is being fixed.
+
 For each PR to fix:
 
 1. `headRefName` must match `^[A-Za-z0-9._/-]+$` and must not contain `..`. Run `git fetch --quiet origin "<headRefName>"`, then look for the branch in `git worktree list --porcelain`:
@@ -363,7 +365,7 @@ For each PR to fix:
 
 5. Remove the worktree with `git worktree remove "<folder>"`, only when this run created it.
 
-Finish with one line per PR: the items fixed and the pushed commit, or why it stopped.
+Close each of these PRs on the board with `review-state.js outcome <PR> fixed` once its fixes are pushed, or `outcome <PR> left` when it stopped. Finish with one line per PR: the items fixed and the pushed commit, or why it stopped.
 
 ## Step 8b — Fix without asking (`--apply`)
 

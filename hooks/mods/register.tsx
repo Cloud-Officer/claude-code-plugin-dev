@@ -6,7 +6,7 @@ import { githubRepo, jiraBase, linkify, prUrls, refUrl } from './links.mjs'
 import { activeRun, applyFinal, boardBand, counts, finalResults, fit, GATES, gatesOf, isIssueRun, isTodoActive, MARKS, noProgress, noteProof, reviewFor, runBand, runRefs, statusText, todoBand, todoGates } from './progress.mjs'
 import type { GateKey, GateState } from './progress.mjs'
 import { cardTitle } from './report.mjs'
-import { dropAbandoned, isReviewActive, moveCard, noteReader, noteReviewAnswer, noteReviewCall, noteReviewOutput, reviewBand, reviewState, reviewText } from './reviews.mjs'
+import { dropAbandoned, isReviewShown, moveCard, noteReader, noteReviewAnswer, noteReviewCall, noteReviewOutput, pauseReviews, reviewBand, reviewState, reviewText } from './reviews.mjs'
 import { addAgent, agentName, agentSummary, attachPr, finishAgent, hasAgent, isWatched, noteCall, outcomeOf, runsText, startRun, tally, visible, workflowName } from './runs.mjs'
 import type { Board, Review, Run, Todo } from './state'
 
@@ -47,9 +47,16 @@ async function noteTodos($: EngineInterface, list: Todo[], id: string) {
   const review = todoGates(list)?.review
 
   await update($, todos, () => list)
+  const from = await read($, card)
   await update($, card, () => id)
   if (review === 'pending') await update($, reviews, dropAbandoned)
-  if (review === 'running' || review === 'done') await update($, reviews, all => (all.at(-1)?.card ? moveCard(all, id) : all))
+  if (review === 'running' || review === 'done') await update($, reviews, all => moveCard(all, from, id))
+}
+
+function isReviewScript(command: unknown) {
+  const text = String(command ?? '')
+
+  return /review-state\.js["']?\s+(?:history|outcome)\b/.test(text) && !/\bgh\s+pr\s+create\b/.test(text)
 }
 
 async function noteReview($: EngineInterface, command: unknown, result: unknown) {
@@ -59,7 +66,8 @@ async function noteReview($: EngineInterface, command: unknown, result: unknown)
 
   const before = await read($, reviews)
   const id = await read($, card)
-  await update($, reviews, list => noteReviewOutput(list, command, stdout, id))
+  const isListDone = todoGates(await read($, todos))?.review === 'done'
+  await update($, reviews, list => noteReviewOutput(list, command, stdout, id, isListDone))
 
   for (const one of await read($, reviews)) {
     if (one.level !== null && one.reason !== null && !before.some(old => old.pr === one.pr && old.level === one.level && old.reason === one.reason)) toast($, 'review', 'PR #' + one.pr + ' review level ' + one.level + ': ' + one.reason)
@@ -100,6 +108,7 @@ async function noteResult($: EngineInterface, name: string | null, agentId: stri
 
   if (runName !== null && typeof runId === 'string') {
     await update($, runs, list => startRun(list, { runId, name: runName, toolUseId }))
+    await update($, reviews, pauseReviews)
     if (isWatched(runName)) void openPane($)
   }
 
@@ -130,7 +139,7 @@ export const register: Register = on => {
     const isPlaced = await openPane($)
     const current = await read($, board)
     const reviewed = await read($, reviews)
-    const text = runsText(await read($, runs)) + (reviewed.length ? '\n\n' + ['reviews', ...reviewed.map(one => '  ' + reviewText(one))].join('\n') : '') + (current ? '\n\n' + boardText(current) : '')
+    const text = runsText(await read($, runs)) + (reviewed.length ? '\n\n' + ['reviews', ...reviewed.map(one => '  ' + reviewText(one) + (one.reason ? ' · ' + one.reason : ''))].join('\n') : '') + (current ? '\n\n' + boardText(current) : '')
 
     return { text: isPlaced ? 'Parallel runs pane opened.\n\n' + text : text }
   })
@@ -142,6 +151,7 @@ export const register: Register = on => {
 
     if (input.action === 'set') {
       await update($, board, () => ({ title: input.title, groups: input.groups }))
+      await update($, reviews, pauseReviews)
     } else {
       const current = await read($, board)
 
@@ -178,7 +188,7 @@ export const register: Register = on => {
     const ran = await next(e).finally(() => (agentId === undefined && e.tool === 'AskUserQuestion' ? quietly(() => update($, reviews, noteReviewAnswer)) : undefined))
 
     if (agentId === undefined && e.tool === 'Bash') await quietly(() => noteReview($, input.command, ran.result))
-    await quietly(() => noteResult($, name, agentId, JSON.stringify(e), ran.result, ran.text, e.tool_use_id))
+    await quietly(() => noteResult($, name, agentId, JSON.stringify(e), ran.result, isReviewScript(input.command) ? undefined : ran.text, e.tool_use_id))
     await quietly(() => refreshStatus($))
 
     return ran
@@ -220,6 +230,8 @@ export const register: Register = on => {
   on('session.append', async ($, e, next) => {
     const stored = await next(e)
 
+    if (e.agentId === undefined && (e.door === 'prompt' || e.door === 'command')) await quietly(() => update($, reviews, pauseReviews))
+
     if (e.agentId === undefined && e.door !== 'response' && e.door !== 'prompt') {
       await quietly(async () => {
         const text = e.message.content.map(block => (block.type === 'text' ? block.text : block.type === 'tool_result' && typeof block.content === 'string' ? block.content : '')).join('\n')
@@ -249,7 +261,7 @@ export const register: Register = on => {
     const current = await read($, board)
     const list = await read($, todos)
     const reviewing = await read($, reviews)
-    const parts = run ? runBand(run) : reviewing.some(isReviewActive) ? reviewBand(reviewing) : isBoardActive(current) && current ? boardBand(current) : isTodoActive(list) ? todoBand(list) : null
+    const parts = run ? runBand(run) : reviewing.some(isReviewShown) ? reviewBand(reviewing) : isBoardActive(current) && current ? boardBand(current) : isTodoActive(list) ? todoBand(list) : null
 
     if (parts === null) return next(e)
 
@@ -269,7 +281,7 @@ export const register: Register = on => {
     } else if (e.props.tool === 'TodoWrite') {
       const found = todoGates(((e.props.input as { todos?: Todo[] } | undefined)?.todos) ?? [])
 
-      const mine = all.find(one => one.card !== null && one.card === e.props.tool_use_id)
+      const mine = all.findLast(one => one.card !== null && one.card === e.props.tool_use_id)
 
       if (found) gates.push(['work-issue', mine ? { ...found, review: reviewState(mine) } : found, mine?.level ?? null])
     }

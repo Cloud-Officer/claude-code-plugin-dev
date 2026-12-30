@@ -9,6 +9,7 @@ const net = require('node:net')
 const { spawn, spawnSync } = require('node:child_process')
 const { isTest } = require('../../review-pr/scripts/review-level.js')
 
+const DEVICE_WAIT_S = 90
 const PLAN = /^[a-z][a-z0-9_-]{0,31}$/
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(png|gif|mp4)$/
@@ -1108,7 +1109,7 @@ async function main(argv, rawEnv = process.env) {
       const holder = holderOf(process.cwd(), f.branch)
       if (f._[0] === 'release') return { released: releaseDevice(env, holder) }
       if (f._[0] !== 'acquire') fail('usage: proof.js device acquire --branch <branch> [--wait <s>] | device release --branch <branch>')
-      const deadline = Date.now() + 1000 * Math.min(Number(f.wait) || 240, 540)
+      const deadline = Date.now() + 1000 * Math.min(Number(f.wait) || DEVICE_WAIT_S, 540)
       while (!takeDevice(env, holder)) {
         if (Date.now() > deadline) return { acquired: false }
         await new Promise(resolve => setTimeout(resolve, 3000))
@@ -1142,4 +1143,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, takeDevice, releaseDevice, changedSince, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, takeDevice, releaseDevice, DEVICE_WAIT_S, changedSince, proofLine, publishGithub, publishJira, shrink, flags, main }

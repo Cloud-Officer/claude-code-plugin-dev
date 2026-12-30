@@ -27,6 +27,8 @@ test('work-issue checks the screens after the code and before tests, PR and revi
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), String(order))
   const batch = ['### P3b —', '### P3c — Check the deferred screens', '### P4 —', '### P5 — Post the screens'].map(s => workIssue.indexOf(s))
   assert.ok(batch.every((at, i) => at > (batch[i - 1] ?? 0)), String(batch))
+  assert.ok(workIssue.indexOf('**Let the agents check their screens** (every repository') < workIssue.indexOf('**Prepare the build once'))
+  assert.match(workIssue, /each parked result with a `coded` commit too/)
   assert.doesNotMatch(workIssue, /[Ss]tep 8c/)
   const step = between(workIssue, '**Step 7b — Check the screens', '8. **Write and run unit tests**')
   assert.match(step, /At most three fix rounds/)

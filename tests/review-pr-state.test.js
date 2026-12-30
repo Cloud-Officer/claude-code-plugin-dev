@@ -273,7 +273,7 @@ describe('review-pr outcome', () => {
     view.url = 'https://github.com/acme/app/pull/7'
     assert.throws(() => state.main(['outcome', '7', 'accepted'], deps), /no review to close/)
     assert.equal(start().url, view.url)
-    for (const value of ['accepted', 'left']) assert.deepEqual(JSON.parse(state.main(['outcome', '7', value], deps)), { pr: 7, url: view.url, outcome: value })
+    for (const value of ['accepted', 'fixed', 'left']) assert.deepEqual(JSON.parse(state.main(['outcome', '7', value], deps)), { pr: 7, url: view.url, outcome: value })
     for (const bad of [['7', 'yes'], ['7'], ['x', 'left']]) assert.throws(() => state.main(['outcome', ...bad], deps), /outcome/)
   })
 

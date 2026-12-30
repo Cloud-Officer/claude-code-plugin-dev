@@ -265,6 +265,8 @@ describe('work-issue workflow checks screens right after the code', () => {
     assert.ok(prompt.includes(guide))
     assert.match(prompt, /device acquire --branch <your branch>/)
     assert.match(prompt, /At most\s+three fix rounds/)
+    assert.ok(prompt.includes('--head "$(git rev-parse HEAD)"'))
+    assert.match(prompt, /`<scratchpad>\/<your branch>\/`/)
     assert.match(prompt, /is not a wrong screen: set `proof_state` to `deferred`/)
   })
 
@@ -292,6 +294,8 @@ describe('work-issue workflow checks screens right after the code', () => {
     const resumed = await launch({ issues: [{ ref: 'DEV-1', tracker: 'jira', coded, design: { chosen: 'x', decisions: [] } }] })
     assert.match(resumed.impl[0].prompt, new RegExp('git checkout DEV-1\\n[\\s\\S]*must print ' + coded))
     assert.doesNotMatch(resumed.impl[0].prompt, /git checkout -b DEV-1/)
+    const lane = await launch({ maxLanes: 1, issues: [{ ref: 'DEV-1', tracker: 'jira', coded, design: { chosen: 'x', decisions: [] } }, { ref: 'DEV-2', tracker: 'jira', design: { chosen: 'x' } }] })
+    assert.match(lane.impl[0].prompt, /an issue whose step 2\s+says RESUME checks out the branch it already has/)
     const refused = await launch({ issues: [{ ref: 'DEV-1', tracker: 'jira', coded: 'HEAD; id' }] })
     assert.equal(refused.calls.length, 0)
     assert.match(refused.result.results[0].block_reason, /full commit SHA/)

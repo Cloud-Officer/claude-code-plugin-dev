@@ -313,7 +313,7 @@ test('a review shows its level, each stage and its end from the calls it makes',
     'running: PR #5 [high] code review (1/2 reviewers done)',
     'running: PR #5 [high] checking findings',
     'running: PR #5 [high] writing the report',
-    'running: PR #5 [high] No',
+    'failed: PR #5 [high] No',
     'running: PR #5 [high] fixing 1, asking 1',
     'question: PR #5 [high] waiting for your answer',
     'running: PR #5 [high] fixing 1, asking 1',
@@ -361,4 +361,56 @@ test('the review todo never ticks the PR gate, whatever the order', async () => 
   const list = [todo('Design', 'completed'), todo('Implement', 'completed'), todo('Review the PR', 'in_progress'), todo('Create PR', 'completed')]
   assert.deepStrictEqual((({ pr, review }) => [pr, review])(progress.todoGates(list)), ['done', 'running'])
   assert.deepStrictEqual((({ pr, review }) => [pr, review])(progress.todoGates(list.slice(0, 3))), ['skipped', 'running'])
+})
+
+test('two review steps in one command are both read', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  const list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  const both = reviews.noteReviewOutput(list, state + "record 5 <<'EOF'\n{}\nEOF\n" + state + 'report 5', 'recorded\n' + verdictRow(5, 'Yes'))
+  assert.strictEqual(reviews.reviewText(both[0]), 'PR #5 Yes')
+})
+
+test('a review set aside leaves the line and ignores other questions until its next step', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  const going = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  const paused = reviews.pauseReviews(going)
+  assert.strictEqual(going.some(reviews.isReviewShown), true)
+  assert.strictEqual(paused.some(reviews.isReviewShown), false)
+  assert.strictEqual(reviews.noteReviewCall(paused, 'AskUserQuestion', {})[0].isAsking, false)
+  assert.strictEqual(reviews.noteReviewOutput(paused, state + 'record 5', 'recorded').some(reviews.isReviewShown), true)
+  assert.deepStrictEqual(reviews.noteReviewCall([], 'Skill', { skill: 'code-review', args: 'high 455' }), [])
+})
+
+test('a review that ends without a fix round is not running, and its last question shows on the line', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  list = reviews.noteReviewOutput(list, state + 'report 5', verdictRow(5, 'No'))
+  assert.strictEqual(reviews.reviewState(list[0]), 'failed')
+  assert.deepStrictEqual(reviews.reviewBand(reviews.noteReviewCall(list, 'AskUserQuestion', {})), ['review', 'PR #5 waiting for your answer'])
+  const fixing = reviews.noteReviewOutput(list, state + 'decisions 5', JSON.stringify([{ number: 1, pr: 5, decision: 'auto' }], null, 2))
+  assert.strictEqual(reviews.reviewText(fixing[0]), 'PR #5 fixing 1')
+  const fixed = reviews.noteReviewOutput(fixing, state + 'outcome 5 fixed', JSON.stringify({ pr: 5, url: PR, outcome: 'fixed' }, null, 2))
+  assert.strictEqual(reviews.reviewText(fixed[0]), 'PR #5 fixes pushed, not reviewed again')
+  assert.strictEqual(reviews.reviewState(fixed[0]), 'pending')
+})
+
+test('the level stays while the commit is the same and goes with a new review', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  list = reviews.noteReviewOutput(list, 'node review-level.js 5', JSON.stringify({ pr: 5, level: 'high', reasons: ['x'] }, null, 2))
+  const levelAfter = (mode, head) => reviews.noteReviewOutput(list, state + 'history 5', historyOut(5, mode, head))[0].level
+  assert.strictEqual(levelAfter('follow-up', HEAD), 'high')
+  assert.strictEqual(levelAfter('follow-up', 'b'.repeat(40)), null)
+  assert.strictEqual(levelAfter('first', HEAD), null)
+})
+
+test('a card keeps its own review when the next issue starts', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5), 'card-a')
+  list = reviews.moveCard(list, 'card-a', 'card-a2')
+  assert.strictEqual(reviews.moveCard(list, 'card-b', 'card-b2')[0].card, 'card-a2')
+  assert.strictEqual(reviews.moveCard(reviews.noteReviewOutput([], state + 'history 5', historyOut(5)), null, 'card-b')[0].card, null)
+  const skipped = reviews.noteReviewOutput([], state + 'outcome 5 skipped', JSON.stringify({ pr: 5, url: PR, outcome: 'skipped' }, null, 2), 'card-c')
+  assert.strictEqual(skipped[0].card, 'card-c')
+  assert.strictEqual(reviews.noteReviewOutput([], state + 'history 9', historyOut(9), 'card-a2', true)[0].card, null)
 })

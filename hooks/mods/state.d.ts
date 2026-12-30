@@ -41,8 +41,9 @@ export type Review = {
   reason: string | null
   stage: string
   verdict: string | null
-  outcome: 'accepted' | 'left' | 'skipped' | null
+  outcome: 'accepted' | 'fixed' | 'left' | 'skipped' | null
   isAsking: boolean
+  isPaused: boolean
   readers: Record<string, boolean>
   card: string | null
 }
