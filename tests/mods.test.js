@@ -271,9 +271,146 @@ test('progress gates follow the work-issue agents and the parent\'s proof and PR
   list = progress.noteProof(list, 'node proof.js publish-jira --key DEV-1 a.png')
   list = runs.attachPr(list, { haystack: 'gh pr create --head issue-12', url: 'https://github.com/acme/app/pull/5' })
 
-  assert.deepStrictEqual(progress.gatesOf(list[0], '12'), { design: 'done', challenge: 'skipped', implement: 'done', tests: 'done', docs: 'failed', proof: 'skipped', pr: 'done' })
+  assert.deepStrictEqual(progress.gatesOf(list[0], '12'), { design: 'done', challenge: 'skipped', implement: 'done', tests: 'done', docs: 'failed', proof: 'skipped', pr: 'done', review: 'pending' })
   assert.strictEqual(progress.refState(list[0], '13'), 'blocked')
   assert.deepStrictEqual(progress.runBand(list[0]), ['work-issue · 2/2 done', '12 PR #5', '13 blocked'])
   assert.strictEqual(progress.fit(['a · b', 'ccc', 'dddd'], 12), 'a · b · +2')
   assert.deepStrictEqual(progress.noProgress('x work-issue progress check (co-dev hook). A run hit its hard limit and was killed (rc=124). Tell the user. No progress: `jest` ran again and no file changed since its previous run. Read the log.'), ['A run hit its hard limit and was killed (rc=124).', 'No progress: `jest` ran again and no file changed since its previous run.'])
+})
+
+const HEAD = 'a'.repeat(40)
+const PR = 'https://github.com/acme/app/pull/5'
+const state = 'node "/p/skills/review-pr/scripts/review-state.js" '
+const historyOut = (pr, mode = 'first', head = HEAD, repo = 'app') => JSON.stringify({ pr, url: 'https://github.com/acme/' + repo + '/pull/' + pr, head, mode }, null, 2)
+const verdictRow = (pr, merge) => '| ' + pr + " | #1 | Yes | Yes | **" + merge + '** |'
+
+test('a review shows its level, each stage and its end from the calls it makes', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  const shown = []
+  let list = []
+  const then = next => {
+    list = next
+    shown.push(reviews.reviewState(list[0]) + ': ' + reviews.reviewText(list[0]))
+  }
+  then(reviews.noteReviewOutput(list, state + 'history 5', historyOut(5)))
+  then(reviews.noteReviewOutput(list, 'node review-level.js 5', JSON.stringify({ pr: 5, level: 'high', reasons: ['new "x" feature'] }, null, 2)))
+  assert.strictEqual(list[0].reason, 'new "x" feature')
+  then(reviews.noteReviewCall(list, 'Skill', { skill: 'code-review', args: 'high 5 --include-nits' }))
+  list = reviews.noteReader(reviews.noteReader(list, 'r1', false), 'r2', false)
+  then(reviews.noteReader(list, 'r1', true))
+  then(reviews.noteReviewCall(list, 'Agent', { subagent_type: 'co-dev:review-finding-verifier', prompt: 'head ' + HEAD }))
+  then(reviews.noteReviewOutput(list, state + 'record 5 < /tmp/f.json', 'recorded\n'))
+  then(reviews.noteReviewOutput(list, state + 'report 5', verdictRow(5, 'No')))
+  then(reviews.noteReviewOutput(list, state + 'decisions 5', JSON.stringify([{ number: 1, pr: 5, decision: 'auto' }, { number: 2, pr: 5, decision: 'ask' }], null, 2)))
+  then(reviews.noteReviewCall(list, 'AskUserQuestion', {}))
+  then(reviews.noteReviewAnswer(list))
+  then(reviews.noteReviewOutput(list, state + 'history 5 --pushed ' + HEAD, historyOut(5, 'follow-up')))
+  then(reviews.noteReviewOutput(list, state + 'report 5', verdictRow(5, 'Yes')))
+  assert.deepStrictEqual(shown, [
+    'running: PR #5 reading the ticket',
+    'running: PR #5 [high] reading the ticket',
+    'running: PR #5 [high] code review',
+    'running: PR #5 [high] code review (1/2 reviewers done)',
+    'running: PR #5 [high] checking findings',
+    'running: PR #5 [high] writing the report',
+    'failed: PR #5 [high] No',
+    'running: PR #5 [high] fixing 1, asking 1',
+    'question: PR #5 [high] waiting for your answer',
+    'running: PR #5 [high] fixing 1, asking 1',
+    'running: PR #5 [high] checking the fixes',
+    'done: PR #5 [high] Yes',
+  ])
+  const closed = value => reviews.noteReviewOutput(list, state + 'outcome 5 ' + value, JSON.stringify({ pr: 5, url: PR, outcome: value }, null, 2))[0]
+  assert.deepStrictEqual(['accepted', 'skipped'].map(value => reviews.reviewState(closed(value))), ['done', 'skipped'])
+  assert.strictEqual(reviews.reviewState({ ...closed('left'), verdict: 'No' }), 'failed')
+})
+
+test('reviews of several PRs and repositories stay apart, and unrelated calls change nothing', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], 'for p in 5 6; do ' + state + 'history "$p"; done', historyOut(5) + '\n' + historyOut(6, 'follow-up', 'b'.repeat(40)))
+  assert.deepStrictEqual(reviews.reviewBand(list), ['review', 'PR #5 reading the ticket', 'PR #6 checking earlier items'])
+  list = reviews.noteReviewOutput(list, state + 'history 5', historyOut(5, 'first', HEAD, 'api'))
+  assert.strictEqual(list.length, 3)
+  assert.strictEqual(reviews.reviewOf(list, PR).stage, 'reading the ticket')
+  assert.strictEqual(reviews.noteReviewCall(list, 'Agent', { subagent_type: 'Explore', prompt: HEAD }), list)
+  assert.strictEqual(reviews.noteReviewCall(list, 'Skill', { skill: 'co-dev:review-pr', args: 'auto 5' }), list)
+  assert.strictEqual(reviews.noteReviewOutput(list, 'cat report.md', verdictRow(5, 'Yes')), list)
+  assert.deepStrictEqual(reviews.dropAbandoned(list), [])
+})
+
+test('the gates follow checked screens, the review of each PR, and a combined PR', async () => {
+  const progress = await import('../hooks/mods/progress.mjs')
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = runs.startRun([], { runId: 'wf_1', name: 'work-issue-parallel' })
+  for (const ref of ['12', '13', '14']) {
+    list = runs.addAgent(list, { runId: 'wf_1', agentId: 'a' + ref, label: 'impl:' + ref })
+    list = runs.finishAgent(list, 'a' + ref, 'completed', { text: JSON.stringify({ ref, success: true, test_status: 'ok', docs_status: 'ok', proof_targets: ['home'], proof_state: ref === '12' ? 'checked' : 'deferred' }) })
+  }
+  list = runs.attachPr(list, { haystack: 'gh pr create --title "Feat #12: x" Closes #12 Fixes #13 see #14', url: PR })
+  const gates = (ref, all) => { const { proof, pr, review } = progress.gatesOf(list[0], ref, all); return [proof, pr, review] }
+  const going = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  assert.deepStrictEqual(gates('12', going), ['done', 'done', 'running'])
+  assert.deepStrictEqual(gates('13', going), ['pending', 'done', 'running'])
+  assert.deepStrictEqual(gates('14', going), ['pending', 'pending', 'pending'])
+  assert.deepStrictEqual(progress.GATES.map(([key]) => key), ['design', 'challenge', 'implement', 'proof', 'tests', 'docs', 'pr', 'review'])
+})
+
+test('the review todo never ticks the PR gate, whatever the order', async () => {
+  const progress = await import('../hooks/mods/progress.mjs')
+  const todo = (content, status) => ({ content, status })
+  const list = [todo('Design', 'completed'), todo('Implement', 'completed'), todo('Review the PR', 'in_progress'), todo('Create PR', 'completed')]
+  assert.deepStrictEqual((({ pr, review }) => [pr, review])(progress.todoGates(list)), ['done', 'running'])
+  assert.deepStrictEqual((({ pr, review }) => [pr, review])(progress.todoGates(list.slice(0, 3))), ['skipped', 'running'])
+})
+
+test('two review steps in one command are both read', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  const list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  const both = reviews.noteReviewOutput(list, state + "record 5 <<'EOF'\n{}\nEOF\n" + state + 'report 5', 'recorded\n' + verdictRow(5, 'Yes'))
+  assert.strictEqual(reviews.reviewText(both[0]), 'PR #5 Yes')
+})
+
+test('a review set aside leaves the line and ignores other questions until its next step', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  const going = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  const paused = reviews.pauseReviews(going)
+  assert.strictEqual(going.some(reviews.isReviewShown), true)
+  assert.strictEqual(paused.some(reviews.isReviewShown), false)
+  assert.strictEqual(reviews.noteReviewCall(paused, 'AskUserQuestion', {})[0].isAsking, false)
+  assert.strictEqual(reviews.noteReviewOutput(paused, state + 'record 5', 'recorded').some(reviews.isReviewShown), true)
+  assert.deepStrictEqual(reviews.noteReviewCall([], 'Skill', { skill: 'code-review', args: 'high 455' }), [])
+})
+
+test('a review that ends without a fix round is not running, and its last question shows on the line', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  list = reviews.noteReviewOutput(list, state + 'report 5', verdictRow(5, 'No'))
+  assert.strictEqual(reviews.reviewState(list[0]), 'failed')
+  assert.deepStrictEqual(reviews.reviewBand(reviews.noteReviewCall(list, 'AskUserQuestion', {})), ['review', 'PR #5 waiting for your answer'])
+  const fixing = reviews.noteReviewOutput(list, state + 'decisions 5', JSON.stringify([{ number: 1, pr: 5, decision: 'auto' }], null, 2))
+  assert.strictEqual(reviews.reviewText(fixing[0]), 'PR #5 fixing 1')
+  const fixed = reviews.noteReviewOutput(fixing, state + 'outcome 5 fixed', JSON.stringify({ pr: 5, url: PR, outcome: 'fixed' }, null, 2))
+  assert.strictEqual(reviews.reviewText(fixed[0]), 'PR #5 fixes pushed, not reviewed again')
+  assert.strictEqual(reviews.reviewState(fixed[0]), 'pending')
+})
+
+test('the level stays while the commit is the same and goes with a new review', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5))
+  list = reviews.noteReviewOutput(list, 'node review-level.js 5', JSON.stringify({ pr: 5, level: 'high', reasons: ['x'] }, null, 2))
+  const levelAfter = (mode, head) => reviews.noteReviewOutput(list, state + 'history 5', historyOut(5, mode, head))[0].level
+  assert.strictEqual(levelAfter('follow-up', HEAD), 'high')
+  assert.strictEqual(levelAfter('follow-up', 'b'.repeat(40)), null)
+  assert.strictEqual(levelAfter('first', HEAD), null)
+})
+
+test('a card keeps its own review when the next issue starts', async () => {
+  const reviews = await import('../hooks/mods/reviews.mjs')
+  let list = reviews.noteReviewOutput([], state + 'history 5', historyOut(5), 'card-a')
+  list = reviews.moveCard(list, 'card-a', 'card-a2')
+  assert.strictEqual(reviews.moveCard(list, 'card-b', 'card-b2')[0].card, 'card-a2')
+  assert.strictEqual(reviews.moveCard(reviews.noteReviewOutput([], state + 'history 5', historyOut(5)), null, 'card-b')[0].card, null)
+  const skipped = reviews.noteReviewOutput([], state + 'outcome 5 skipped', JSON.stringify({ pr: 5, url: PR, outcome: 'skipped' }, null, 2), 'card-c')
+  assert.strictEqual(skipped[0].card, 'card-c')
+  assert.strictEqual(reviews.noteReviewOutput([], state + 'history 9', historyOut(9), 'card-a2', true)[0].card, null)
 })

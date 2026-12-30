@@ -22,6 +22,27 @@ test('work-issue reviews after the PR opens and before the QA checklist', () => 
   assert.ok(batch.every((at, i) => at > (batch[i - 1] ?? 0)), String(batch))
 })
 
+test('work-issue checks the screens after the code and before tests, PR and review, in both modes', () => {
+  const order = ['7. **Implement the changes**', '**Step 7b — Check the screens', '8. **Write and run unit tests**', '**Step 8b — Update the documentation**', '9. **Create PR**', '**Step 9b — Review the PR**'].map(s => workIssue.indexOf(s))
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), String(order))
+  const batch = ['### P3b —', '### P3c — Check the deferred screens', '### P4 —', '### P5 — Post the screens'].map(s => workIssue.indexOf(s))
+  assert.ok(batch.every((at, i) => at > (batch[i - 1] ?? 0)), String(batch))
+  assert.ok(workIssue.indexOf('**Let the agents check their screens** (every repository') < workIssue.indexOf('**Prepare the build once'))
+  assert.match(workIssue, /each parked result with a `coded` commit too/)
+  assert.doesNotMatch(workIssue, /[Ss]tep 8c/)
+  const step = between(workIssue, '**Step 7b — Check the screens', '8. **Write and run unit tests**')
+  assert.match(step, /At most three fix rounds/)
+  assert.match(step, /A proof that cannot run is not a wrong screen/)
+  assert.match(step, /capture and check again only the screens they reach/)
+})
+
+test('review-pr says its level before the review and closes every PR that is not Yes', () => {
+  const step = between(reviewPr, '## Step 3 —', '## Step 3b')
+  assert.ok(step.indexOf('**Say the level before the review starts**') < step.indexOf('Invoke the `code-review` skill'))
+  assert.match(between(reviewPr, '## Step 8b', '\n## Rules'), /outcome <PR> <accepted\|left>/)
+  assert.doesNotMatch(reviewPr, /mcp__co-dev__progress_board/)
+})
+
 test('work-issue calls review-pr auto --apply, never posts, and never skips silently', () => {
   const step = between(workIssue, '**Step 9b — Review the PR**', '10. **Update issue')
   assert.match(step, /`auto <PR> --apply`/)

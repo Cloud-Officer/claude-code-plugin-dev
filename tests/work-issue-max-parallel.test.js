@@ -252,3 +252,54 @@ describe('work-issue workflow goes from answers to PRs in one launch', () => {
     assert.match(impl[0].prompt, /write the same file to your scratchpad/)
   })
 })
+
+describe('work-issue workflow checks screens right after the code', () => {
+  const guide = '/plugin/skills/work-issue/SKILL.md'
+  const shown = { proof_state: 'checked', proof_targets: ['home'], proof_screens: { sha: 'abc1234', files: ['/s/home.png'] } }
+  const launch = (extra, fields = {}) => run({ defaultBranch: 'master', issues: issues(1), ...extra }, refs => refs.map(ref => ({ ref, success: true, summary: 'done', ...fields })))
+
+  it('puts the check between the code and the tests, one device turn at a time and with a bounded loop', async () => {
+    const { prompt } = (await launch({ proofGuide: guide })).impl[0]
+    const order = ['3. Determine the issue TYPE', '3b. CHECK THE SCREENS', '4. Tests are a HARD GATE', '5. Docs are a HARD GATE'].map(s => prompt.indexOf(s))
+    assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), String(order))
+    assert.ok(prompt.includes(guide))
+    assert.match(prompt, /device acquire --branch <your branch>/)
+    assert.match(prompt, /At most\s+three fix rounds/)
+    assert.ok(prompt.includes('--head "$(git rev-parse HEAD)"'))
+    assert.match(prompt, /`<scratchpad>\/<your branch>\/`/)
+    assert.match(prompt, /is not a wrong screen: set `proof_state` to `deferred`/)
+  })
+
+  it('leaves the screens to the command without a usable guide', async () => {
+    for (const proofGuide of [undefined, 'SKILL.md', '/a/$(id)/SKILL.md']) {
+      const { prompt } = (await launch({ proofGuide })).impl[0]
+      assert.doesNotMatch(prompt, /device acquire/)
+      assert.match(prompt, /the command checks the screens/)
+    }
+  })
+
+  it('trusts checked only with a commit and files, and never loses a UI change', async () => {
+    const stateOf = async fields => (await launch({}, fields)).result.results[0].proof_state
+    assert.equal(await stateOf(shown), 'checked')
+    assert.equal(await stateOf({ ...shown, proof_screens: { sha: 'HEAD', files: ['/s/a.png'] } }), 'deferred')
+    assert.equal(await stateOf({ ...shown, proof_screens: { sha: 'abc1234', files: [] } }), 'deferred')
+    assert.equal(await stateOf({ proof_state: 'checked' }), 'deferred')
+    assert.equal(await stateOf({ proof_targets: ['home'] }), 'deferred')
+    assert.equal(await stateOf({ proof_state: 'none', proof_targets: [] }), 'none')
+    assert.equal(await stateOf({}), 'none')
+  })
+
+  it('resumes an answered issue on its own branch, at the commit it stopped at', async () => {
+    const coded = 'a'.repeat(40)
+    const resumed = await launch({ issues: [{ ref: 'DEV-1', tracker: 'jira', coded, design: { chosen: 'x', decisions: [] } }] })
+    assert.match(resumed.impl[0].prompt, new RegExp('git checkout DEV-1\\n[\\s\\S]*must print ' + coded))
+    assert.doesNotMatch(resumed.impl[0].prompt, /git checkout -b DEV-1/)
+    const lane = await launch({ maxLanes: 1, issues: [{ ref: 'DEV-1', tracker: 'jira', coded, design: { chosen: 'x', decisions: [] } }, { ref: 'DEV-2', tracker: 'jira', design: { chosen: 'x' } }] })
+    assert.match(lane.impl[0].prompt, /an issue whose step 2\s+says RESUME checks out the branch it already has/)
+    const refused = await launch({ issues: [{ ref: 'DEV-1', tracker: 'jira', coded: 'HEAD; id' }] })
+    assert.equal(refused.calls.length, 0)
+    assert.match(refused.result.results[0].block_reason, /full commit SHA/)
+    assert.equal((await launch({}, { success: false, needs_input: ['q'], coded })).result.results[0].coded, coded)
+    assert.equal('coded' in (await launch({}, { success: false, coded: '$(id)' })).result.results[0], false)
+  })
+})

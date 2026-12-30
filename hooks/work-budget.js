@@ -13,7 +13,7 @@ const { stripHeredocs } = require('./lib/heredoc.js')
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 const STATE_TTL_MS = 12 * 60 * 60 * 1000
 const MAX_FAILURES = 3
-const NEW_BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c)\s/
+const NEW_BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:(?:checkout\s+-b|switch\s+-c)\s|(?:checkout|switch)\s+(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)(?=\s|$))/
 
 function defaults() {
   const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache')

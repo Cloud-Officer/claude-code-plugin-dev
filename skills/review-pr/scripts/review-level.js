@@ -165,4 +165,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { pick, impacts }
+module.exports = { pick, impacts, isTest }

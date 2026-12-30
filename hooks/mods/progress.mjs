@@ -1,14 +1,16 @@
 import { boardItems } from './board.mjs'
+import { reviewOf, reviewState } from './reviews.mjs'
 import { agentName, issueResult, visible } from './runs.mjs'
 
 export const GATES = [
   ['design', 'Design'],
   ['challenge', 'Challenge'],
   ['implement', 'Implement'],
+  ['proof', 'Visual proof'],
   ['tests', 'Tests'],
   ['docs', 'Docs'],
-  ['proof', 'Visual proof'],
   ['pr', 'PR'],
+  ['review', 'Review'],
 ]
 export const MARKS = { done: '✓', running: '…', failed: '✗', question: '?', skipped: '–', pending: '·' }
 export const NO_PROGRESS = 'work-issue progress check (co-dev hook).'
@@ -20,7 +22,8 @@ const TODO_GATES = [
   ['tests', /\btests?\b/i],
   ['docs', /\bdocs?\b|documentation/i],
   ['proof', /visual proof/i],
-  ['pr', /\bPR\b|pull request/i],
+  ['pr', /^(?!.*\breview\b).*(?:\bPR\b|pull request)/i],
+  ['review', /\breview\b.*(?:\bPR\b|pull request)|code review/i],
 ]
 
 function kindOf(agent) {
@@ -64,7 +67,13 @@ function prOf(run, ref) {
   return prs.at(-1) ?? null
 }
 
-export function gatesOf(run, ref) {
+export function reviewFor(run, ref, reviews) {
+  const pr = prOf(run, ref)
+
+  return pr ? reviewOf(reviews, pr) : null
+}
+
+export function gatesOf(run, ref, reviews = []) {
   const find = kind => [...run.agents].reverse().find(agent => kindOf(agent) === kind && refsOfAgent(agent).includes(ref))
   const impl = find('impl')
   const result = resultOf(run, ref)
@@ -78,16 +87,19 @@ export function gatesOf(run, ref) {
 
   const check = flag => (!settled ? 'pending' : flag ? 'done' : implement === 'done' ? 'failed' : 'skipped')
   const pr = prOf(run, ref)
-  const proof = run.proofs?.includes(ref) ? 'done' : result !== null && result.ok && !result.proof ? 'skipped' : 'pending'
+  const proof = run.proofs?.includes(ref) || result?.proof === 'checked' ? 'done' : result !== null && result.ok && result.proof === 'none' ? 'skipped' : 'pending'
+
+  const hasNoPr = implement === 'failed' || [design, challenge, implement].includes('question')
 
   return {
     design,
     challenge,
     implement,
+    proof,
     tests: check(result?.tests),
     docs: check(result?.docs),
-    proof,
-    pr: pr ? 'done' : implement === 'failed' || [design, challenge, implement].includes('question') ? 'skipped' : 'pending',
+    pr: pr ? 'done' : hasNoPr ? 'skipped' : 'pending',
+    review: pr ? reviewState(reviewFor(run, ref, reviews)) : hasNoPr ? 'skipped' : 'pending',
   }
 }
 

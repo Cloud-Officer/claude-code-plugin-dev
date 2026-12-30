@@ -3,7 +3,7 @@ export type IssueResult = {
   question: boolean
   tests: boolean
   docs: boolean
-  proof: boolean
+  proof: 'none' | 'checked' | 'due'
   reason: string | null
 }
 
@@ -31,6 +31,21 @@ export type Run = {
   proofs?: string[]
   results?: Record<string, IssueResult>
   prsByRef?: Record<string, string>
+}
+
+export type Review = {
+  pr: number
+  url: string | null
+  head: string | null
+  level: string | null
+  reason: string | null
+  stage: string
+  verdict: string | null
+  outcome: 'accepted' | 'fixed' | 'left' | 'skipped' | null
+  isAsking: boolean
+  isPaused: boolean
+  readers: Record<string, boolean>
+  card: string | null
 }
 
 export type BoardStatus =
@@ -75,6 +90,8 @@ declare module 'claude-code' {
       board: Shaped<Board | null>
       todos: Shaped<Todo[]>
       prs: Shaped<string[]>
+      reviews: Shaped<Review[]>
+      card: Shaped<string | null>
     }
   }
 }

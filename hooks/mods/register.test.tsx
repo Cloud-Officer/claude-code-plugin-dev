@@ -296,8 +296,8 @@ test('the Workflow row gets a gate card that ticks as each issue moves on', asyn
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...toolRow('Workflow', 'wf-call'), surface })
-    expect((await ui.find({ type: 'Text', text: /^12 / }))?.text).toBe('12  ✓ Design  ✓ Challenge  ✓ Implement  ✓ Tests  ✓ Docs  ✓ Visual proof  ✓ PR')
-    expect((await ui.find({ type: 'Text', text: /^DEV-7 / }))?.text).toBe('DEV-7  … Design  · Challenge  · Implement  · Tests  · Docs  · Visual proof  · PR')
+    expect((await ui.find({ type: 'Text', text: /^12 / }))?.text).toBe('12  ✓ Design  ✓ Challenge  ✓ Implement  ✓ Visual proof  ✓ Tests  ✓ Docs  ✓ PR  · Review')
+    expect((await ui.find({ type: 'Text', text: /^DEV-7 / }))?.text).toBe('DEV-7  … Design  · Challenge  · Implement  · Visual proof  · Tests  · Docs  · PR  · Review')
     await ui.unmount()
   }
 })
@@ -318,7 +318,7 @@ test('a single-issue todo list gets the same gate card', async ($, on) => {
   await $.tool.call({ tool: 'TodoWrite', todos, tool_use_id: 'todo-1' })
 
   const card = await $.ui.mount({ ...toolRow('TodoWrite', 'todo-1', { todos }), surface: 'terminal' })
-  expect((await card.find({ type: 'Text', text: /^work-issue/ }))?.text).toBe('work-issue  ✓ Design  ✓ Challenge  … Implement  · Tests  · Docs  – Visual proof  · PR')
+  expect((await card.find({ type: 'Text', text: /^work-issue/ }))?.text).toBe('work-issue  ✓ Design  ✓ Challenge  … Implement  – Visual proof  · Tests  · Docs  · PR  – Review')
   await card.unmount()
 
   const line = await $.ui.mount({ ...band(80), surface: 'terminal' })
@@ -396,4 +396,79 @@ test('review verdicts, resolved-issue audits and cost savings get report cards',
     expect((await ui.find({ type: 'Text', text: /·/ }))?.text).toBe(title)
     await ui.unmount()
   }
+})
+
+test('a review shows its level and stage above the prompt, in the pane and on the todo card', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const { toasts } = watch(on)
+  const url = 'https://github.com/acme/app/pull/5'
+  const seen: (string | undefined)[] = []
+  const line = async () => {
+    const ui = await $.ui.mount({ ...band(100), surface: 'terminal' })
+    const text = (await ui.find({ type: 'Text' }))?.text
+    await ui.unmount()
+
+    return text
+  }
+  on('tool.call', async (_, e) => {
+    const command = String((e as { command?: unknown }).command)
+    if (e.tool === 'AskUserQuestion') seen.push(await line())
+    if (/review-state\.js history/.test(command)) return { result: { stdout: JSON.stringify({ pr: 5, url, head: 'a'.repeat(40), mode: 'first' }, null, 2) } }
+    if (/review-level\.js/.test(command)) return { result: { stdout: JSON.stringify({ pr: 5, level: 'high', reasons: ['new feature'] }, null, 2) } }
+
+    return { result: {} }
+  })
+  const todos = [
+    { content: 'Design and challenge', status: 'completed', activeForm: 'Designing' },
+    { content: 'Implement the changes', status: 'completed', activeForm: 'Implementing' },
+    { content: 'Create PR', status: 'completed', activeForm: 'Opening' },
+    { content: 'Review the PR', status: 'in_progress', activeForm: 'Reviewing' },
+  ]
+
+  await $.tool.call({ tool: 'TodoWrite', todos, tool_use_id: 'todo-9' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'node review-state.js history 5' })
+  await $.tool.call({ tool: 'Bash', command: 'node review-level.js 5' })
+  await $.tool.call({ tool: 'Skill', skill: 'code-review', args: 'high 5 --include-nits' })
+
+  expect(toasts).toEqual(['co-dev: PR #5 review level high: new feature'])
+  expect(await line()).toBe('review · PR #5 [high] code review')
+
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  expect(seen).toEqual(['review · PR #5 [high] waiting for your answer'])
+  expect(await line()).toBe('review · PR #5 [high] code review')
+
+  const card = await $.ui.mount({ ...toolRow('TodoWrite', 'todo-9', { todos }), surface: 'terminal' })
+  expect((await card.find({ type: 'Text', text: /^work-issue/ }))?.text).toContain('✓ PR  … Review (high)')
+  await card.unmount()
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await pane.find({ type: 'Text', text: /PR #5/ }))?.text).toBe('  … PR #5 [high] code review · new feature')
+  await pane.unmount()
+})
+
+test('a review of an existing PR is not a new PR, and it makes way for a board and a new prompt', async ($, on) => {
+  repo(on, null)
+  mock.env(on, {})
+  const { toasts } = watch(on)
+  const url = 'https://github.com/acme/app/pull/5'
+  const stdout = JSON.stringify({ pr: 5, url, head: 'a'.repeat(40), mode: 'first' }, null, 2)
+  on('tool.call', () => ({ result: { stdout }, text: stdout }))
+  const line = async () => {
+    const ui = await $.ui.mount({ ...band(100), surface: 'terminal' })
+    const text = (await ui.find({ type: 'Text' }))?.text
+    await ui.unmount()
+
+    return text
+  }
+
+  await $.tool.call({ tool: 'Bash', command: 'node review-state.js history 5' })
+  expect(toasts).toEqual([])
+  expect(await line()).toBe('review · PR #5 reading the ticket')
+
+  await $.session.append({ door: 'prompt', origin: { kind: 'user' }, uuid: 'u9', message: { type: 'user', content: [{ type: 'text', text: 'something else' }] } } as never)
+  expect(await line()).toBe(undefined)
+
+  await $.tool.call({ tool: 'Bash', command: 'gh pr create --body "runs review-state.js history 5"' })
+  expect(toasts).toEqual(['co-dev: PR opened ' + url])
 })

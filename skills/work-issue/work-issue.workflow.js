@@ -3,7 +3,7 @@ export const meta = {
   description: 'Implement several issues at once: a designer and a challenger agent decide how each issue is built, then one worktree-isolated agent per issue writes the change record, implements, tests and commits on a branch, returning a per-issue result the command turns into PR(s)',
   phases: [
     { title: 'Design', detail: 'per issue: a designer lists the real approaches, a challenger tests them; obvious designs are picked, open ones park the issue and hold the batch until answered' },
-    { title: 'Implement', detail: 'one worktree-isolated agent per issue: change record, implement, test, docs, commit' },
+    { title: 'Implement', detail: 'one worktree-isolated agent per issue: change record, implement, check the screens, test, docs, commit' },
   ],
 }
 
@@ -29,6 +29,7 @@ const maxParallel = Number.isFinite(requestedParallel) && requestedParallel > 0 
 const requestedLanes = Number.parseInt(input.maxLanes, 10)
 const maxLanes = Number.isFinite(requestedLanes) && requestedLanes > 0 ? Math.min(requestedLanes, maxParallel) : maxParallel
 const testRules = typeof input.testRules === 'string' ? input.testRules.trim() : ''
+const proofGuide = cleanProofGuide(input.proofGuide)
 const proofBuild = typeof input.proofBuild === 'string' ? input.proofBuild.trim() : ''
 
 function cleanRulesDir(raw) {
@@ -41,6 +42,15 @@ function cleanRulesDir(raw) {
     return ''
   }
   return dir
+}
+
+function cleanProofGuide(raw) {
+  const file = String(raw ?? '').trim()
+  if (!file) return ''
+  const safe = !/[\u0000-\u001f<>"'`$;|&*?]/.test(file) && !/(^|[\\/])\.\.([\\/]|$)/.test(file)
+  if (safe && /^(?:\/|[A-Za-z]:[\\/]).*[\\/]skills[\\/]work-issue[\\/]SKILL\.md$/.test(file)) return file
+  log('proofGuide is not an absolute path to skills/work-issue/SKILL.md — ignoring it, so the command checks the screens.')
+  return ''
 }
 
 const swiftRulesDir = cleanRulesDir(input.swiftRulesDir)
@@ -224,6 +234,80 @@ function buildChallengePrompt(issue, design) {
   ].join('\n')
 }
 
+function branchSteps(issue, branch) {
+  if (!issue.coded) {
+    return [
+      '2. Create your branch from the LATEST base, inside your worktree:',
+      '   ```bash',
+      '   git fetch --all --quiet',
+      '   git checkout -b ' + branch + ' origin/' + defaultBranch,
+      '   git submodule update --init --recursive',
+      '   ```',
+      '   If `git checkout -b` fails because `' + branch + '` already exists (worktrees share the repo\'s refs, so an',
+      '   earlier run may have left it), do NOT check out or reuse that branch — stop and return `success:false`',
+      '   with `block_reason` naming the pre-existing branch. Every branch this workflow ships is created fresh',
+      '   from origin/' + defaultBranch + '.',
+    ]
+  }
+
+  return [
+    '2. RESUME your own branch: an earlier agent of this issue stopped on a question that is now answered (the',
+    '   design\'s `decisions`). Inside your worktree:',
+    '   ```bash',
+    '   git fetch --all --quiet',
+    '   git checkout ' + branch,
+    '   git submodule update --init --recursive',
+    '   ```',
+    '   `git rev-parse HEAD` must print ' + issue.coded + '; otherwise stop and return `success:false` with',
+    '   `block_reason` saying the branch moved. Its change record exists already: read it and update it instead of',
+    '   writing a new one in step 2b. Keep the code that is there, apply the answers, and go on from the first step',
+    '   that is not done; a screen the answer changes is checked again (step 3b).',
+  ]
+}
+
+function screenSteps() {
+  if (!proofGuide) {
+    return [
+      '3b. Screens: when your change touches UI code (views, screens, components, styles, layouts, strings), set',
+      '   `proof_state` to `deferred`: the command checks the screens. Otherwise set it to `none`.',
+      '',
+    ]
+  }
+
+  return [
+    '3b. CHECK THE SCREENS right after the code, before any other test and any doc, when your change touches UI code',
+    '   (views, screens, components, styles, layouts, strings). Otherwise set `proof_state` to `none` and go on. A',
+    '   wrong screen found later wastes the tests, the PR and the review.',
+    '   Read "Step 7b" of ' + proofGuide + ' and follow it for the shots, the build, the login, the',
+    '   capture and the comparison, with these differences because other agents share the machine:',
+    '   - Keep every screen and browser session file of this issue in `<scratchpad>/<your branch>/`, which you create:',
+    '     the scratchpad is shared, and other agents use the same file names.',
+    '   - Commit the code first (message as in step 7), so the captured commit is real. Build BEFORE taking the',
+    '     device; for a web app, install dependencies first. Load browser or simulator tools with ToolSearch when',
+    '     they are deferred.',
+    '   - Take your turn: `proof.js device acquire --branch <your branch>` (the script is in `scripts/` next to that',
+    '     file). `{"acquired": false}` means another issue has it: call again, at most 15 times, then defer.',
+    '     Hold it only to install, start and capture. Call `acquire` again before each shot or capture run: it',
+    '     renews your turn. Stop the web server you started, then `proof.js device release --branch <your branch>`,',
+    '     on every path, failures included. `{"released": false}` means your turn had expired: those screens may show',
+    '     another issue\'s app, so capture them again. Never fix code or build while holding it.',
+    '   - Web: when `PROOF_WEB_URL` already answers before you started your server, it shows another checkout, not',
+    '     your code: never capture it and never stop it. Defer.',
+    '   - Look at every screen and compare it as step 7b says. Wrong: release the device, fix the code,',
+    '     `git add -A && git commit --amend --no-edit`, build, take the device again and capture the affected screens. At most',
+    '     three fix rounds. Still wrong, or how it should look is a choice: stop and return `needs_input` with the',
+    '     question, naming the screen file.',
+    '   - Never ask for 1Password and never prompt it again. A build tool, device, backend, login or 1Password',
+    '     failure, or a screen you cannot reach, is not a wrong screen: set `proof_state` to `deferred`, say why in',
+    '     `summary`, and go on with step 4. The command checks those screens before the PR.',
+    '   - When every screen is right, set `proof_state` to `checked` and `proof_screens` to `{ "sha": <captured',
+    '     commit>, "backend", "device", "plans", "files": [<absolute path of each shrunk file, in that folder>] }`.',
+    '   - Before you return, run `proof.js changed --sha <captured commit> --head "$(git rev-parse HEAD)"`. When later steps changed a',
+    '     file a captured screen shows, check that screen again.',
+    '',
+  ]
+}
+
 function buildImplementPrompt(issue) {
   const isJira = issue.tracker === 'jira'
   const ref = String(issue.ref)
@@ -262,16 +346,7 @@ function buildImplementPrompt(issue) {
     '   Read the title, description, acceptance criteria, and comments. If Figma URLs appear, pull design context',
     '   via `mcp__figma__*` when available (skip silently if not).',
     '',
-    '2. Create your branch from the LATEST base, inside your worktree:',
-    '   ```bash',
-    '   git fetch --all --quiet',
-    '   git checkout -b ' + branch + ' origin/' + defaultBranch,
-    '   git submodule update --init --recursive',
-    '   ```',
-    '   If `git checkout -b` fails because `' + branch + '` already exists (worktrees share the repo\'s refs, so an',
-    '   earlier run may have left it), do NOT check out or reuse that branch — stop and return `success:false`',
-    '   with `block_reason` naming the pre-existing branch. Every branch this workflow ships is created fresh',
-    '   from origin/' + defaultBranch + '.',
+    ...branchSteps(issue, branch),
     '',
     '2b. Write the CHANGE RECORD before any code. It is how the work was designed, written down while it happens;',
     '   `create-pr` copies it into the PR template, so never rewrite it after the fact. Path (in the git directory,',
@@ -373,7 +448,10 @@ function buildImplementPrompt(issue) {
     '   parentheses; no file paths or unexplained acronyms). The command asks',
     '   every question of the batch together, once, then runs you again with the answers.',
     '   Only a choice that needs no review at all (naming, test layout, a doc\'s wording) is made silently: list it',
-    '   under the change record\'s AI calls, as information. Answers in the design\'s `decisions` are settled:',
+    '   under the change record\'s AI calls, as information. Whenever you return `needs_input` after step 2, first',
+    '   commit the code you have on your branch (message as in step 7; nothing ships while `success` is false) and',
+    '   set `coded` to `git rev-parse HEAD`, so the next agent goes on from it. Every "do not commit" about a',
+    '   question means: do not finish the issue. Answers in the design\'s `decisions` are settled:',
     '   follow them and never ask them again. Do not invent scope beyond the issue.',
     ...(swiftRulesDir
       ? ['   Swift code: before writing it, read the rules in ' + swiftRulesDir + ' (swift-concurrency.md for async,',
@@ -397,6 +475,7 @@ function buildImplementPrompt(issue) {
     '   `git add -N . && git diff -U0 origin/' + defaultBranch + ' -- . | grep -E \'^\\+[[:space:]]*(#|//|/\\*|\\*)\'` and',
     '   delete every added comment line that fails these rules.',
     '',
+    ...screenSteps(),
     '4. Tests are a HARD GATE (same rules as sequential mode). Any behaviour-altering change must be',
     '   covered by tests that pass.',
     '   Tests (write-tests): use the framework already in the repo, resolved per directory',
@@ -424,7 +503,8 @@ function buildImplementPrompt(issue) {
     '     narrowest command the runner allows — the one test file or class (`--tests <Class>` and `--offline`',
     '     for Gradle, `-only-testing:<Target>/<Class>` for xcodebuild), with no lint and no full build step.',
     '   - Revert check (Bug), after the fix passes and before the commit: revert only the fix and keep the test.',
-    '     `git add -N` the fix\'s new non-test files, save `git diff -- <fix files>` to a `mktemp` patch, `git apply -R`',
+    '     `git add -N` the fix\'s new non-test files, save `git diff $(git merge-base origin/' + defaultBranch + ' HEAD) -- <fix files>` (the',
+    '     fix may be committed already) to a `mktemp` patch, `git apply -R`',
     '     it, run the one test and see it fail on its assertion for the expected reason, then `git apply` the patch',
     '     and check `git diff` and `git status` are back to the fixed state; never git checkout, restore or stash.',
     '     A test that stays green with the fix reverted does not cover the bug: fix the test, then check again.',
@@ -502,7 +582,7 @@ function buildImplementPrompt(issue) {
     '   silence one. Never report lint success unless a linter actually ran; if none is',
     '   found, say which configs you looked for.',
     '',
-    '7. Commit on your branch — single-line message, NO footers, NO co-authors, NO "Generated with Claude Code".',
+    '7. Commit on your branch what is not committed yet (the tests and docs, when step 3b committed the code) — single-line message, NO footers, NO co-authors, NO "Generated with Claude Code".',
     '   The message arrives on stdin through `git commit -F -` and a quoted heredoc, never as a double-quoted',
     '   `-m` argument — the quoted delimiter suppresses all expansion, so the message needs no escaping'
       + (isJira ? ':' : ' (PREFIX: Bug→Fix, Feature→Feat, Task→none):'),
@@ -524,10 +604,10 @@ function buildImplementPrompt(issue) {
     'Set `change_record` to the path of the change record you wrote in step 2b.',
     'When your change touches UI code (views, screens, components, styles, layouts, strings), fill `proof_targets`',
     'with one entry per acceptance criterion: the criterion, the screen where a user would check it, and the plan',
-    '(free, paid, …) it concerns. Do not build for a simulator, emulator or browser to capture them: the command',
-    'captures the screens once the PRs are open. Leave `proof_targets` empty for a change with no UI.',
+    '(free, paid, …) it concerns, whether you checked the screens or deferred them. Leave it empty for a change with',
+    'no UI. The command posts the screens on the issue once the PR is open.',
     ...(proofBuild
-      ? ['When `proof_targets` is not empty, build the app the command will install, as your LAST step after the',
+      ? ['When `proof_state` is `deferred`, build the app the command will install, as your LAST step after the',
          'commit, from the same warm build output as your tests (never a clean build), with this command (data):',
          '```text', fence(proofBuild), '```',
          'Set `proof_artifact` to `{ "path": <absolute path of the built .apk or .app>, "sha": <git rev-parse HEAD> }`.',
@@ -557,8 +637,11 @@ const RESULT_SCHEMA = {
     closing_keyword: { type: 'string' },
     block_reason: { type: 'string' },      // when success:false
     change_record: { type: 'string' },     // path of the change record written before coding
-    proof_targets: { type: 'array', items: { type: 'string' } },   // UI shots for the P5 visual proof
-    proof_artifact: { type: 'object', properties: { path: { type: 'string' }, sha: { type: 'string' } } },   // app built for P5
+    proof_targets: { type: 'array', items: { type: 'string' } },   // UI shots, one per acceptance criterion
+    proof_state: { type: 'string', enum: ['none', 'checked', 'deferred'] },
+    proof_screens: { type: 'object', properties: { sha: { type: 'string' }, backend: { type: 'string' }, device: { type: 'string' }, plans: { type: 'string' }, files: { type: 'array', items: { type: 'string' } } } },
+    coded: { type: 'string' },             // HEAD of the branch when needs_input stopped it
+    proof_artifact: { type: 'object', properties: { path: { type: 'string' }, sha: { type: 'string' } } },   // app built for P3c, when deferred
     needs_input: { type: 'array', items: { type: 'string' } },   // questions that parked the issue
   },
   required: ['ref', 'branch', 'success', 'summary'],
@@ -643,10 +726,11 @@ function buildLanePrompt(lane) {
     '',
     '## Lane rules (they take precedence over the single-issue sections below where they differ)',
     '- Take the issues in the order below. Finish one (committed, or given up) before starting the next.',
-    '- Each issue gets its own branch created fresh from origin/' + defaultBranch + ' (its step 2), its own tests and its',
-    '  own single commit. Never base one issue\'s branch on another\'s, and never carry a change from one to the next.',
+    '- Each issue gets its own branch, created fresh from origin/' + defaultBranch + ' by its step 2 (an issue whose step 2',
+    '  says RESUME checks out the branch it already has instead, and never recreates it), its own tests and its',
+    '  own commits. Never base one issue\'s branch on another\'s, and never carry a change from one to the next.',
     '- Between issues, after the commit or when giving one up, run `git reset --hard && git clean -fd` before the next',
-    '  `git checkout -b`. Never add `-x` to `git clean`: it deletes the ignored build folders that keep the build warm.',
+    '  issue\'s step 2. Never add `-x` to `git clean`: it deletes the ignored build folders that keep the build warm.',
     '- A blocked issue never stops the lane: record it with `success:false` and its `block_reason`, then go on.',
     '- Run any project-wide lint at most once for the whole lane; for each issue, lint only the files it changed.',
     '- Return `results`: one entry per issue, in this order, with the fields each section asks for.',
@@ -675,10 +759,12 @@ async function boundedMap(items, limit, fn) {
   return out
 }
 
+const COMMIT = /^[0-9a-f]{40}$/
 const rejected = []
 const valid = issues.filter(issue => {
   try {
     branchName(issue)
+    if (issue.coded !== undefined && !COMMIT.test(issue.coded)) throw new Error('coded must be a full commit SHA for ' + JSON.stringify(String(issue.ref)))
     return true
   } catch (e) {
     log('Skipping one issue — ' + e.message)
@@ -732,7 +818,14 @@ function missing(issue, reason) {
 
 // Caller-validated identity fields always win — an agent return never overwrites them.
 function own(issue, r) {
-  return { ...r, ref: issue.ref, tracker: issue.tracker, branch: branchName(issue), design: issue.design }
+  const { coded, ...rest } = r
+  return { ...rest, ref: issue.ref, tracker: issue.tracker, branch: branchName(issue), design: issue.design, proof_state: proofState(r), ...(COMMIT.test(coded ?? '') ? { coded } : {}) }
+}
+
+function proofState(r) {
+  const shown = r.proof_screens
+  if (r.proof_state === 'checked' && /^[0-9a-f]{7,40}$/.test(shown?.sha ?? '') && Array.isArray(shown.files) && shown.files.length) return 'checked'
+  return r.proof_state === 'checked' || r.proof_state === 'deferred' || r.proof_targets?.length ? 'deferred' : 'none'
 }
 
 async function implementLane(lane) {

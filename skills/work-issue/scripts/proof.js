@@ -7,7 +7,9 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const net = require('node:net')
 const { spawn, spawnSync } = require('node:child_process')
+const { isTest } = require('../../review-pr/scripts/review-level.js')
 
+const DEVICE_WAIT_S = 90
 const PLAN = /^[a-z][a-z0-9_-]{0,31}$/
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(png|gif|mp4)$/
@@ -580,12 +582,65 @@ function release(env, email) {
   fs.rmSync(lockPath(env, email), { recursive: true, force: true })
 }
 
-function proofLine({ backend, device, plans, sha, head, link }) {
+function takeDevice(env, holder, { now = Date.now } = {}) {
+  const dir = path.join(lockDir(env), 'device')
+  const owner = path.join(dir, 'owner')
+  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 })
+  try {
+    fs.mkdirSync(dir)
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+    if (deviceHolder(env) !== holder) {
+      if (now() - (fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0) < LOCK_STALE_MS) return false
+      fs.rmSync(dir, { recursive: true, force: true })
+      try {
+        fs.mkdirSync(dir)
+      } catch (raced) {
+        if (raced.code === 'EEXIST') return false
+        throw raced
+      }
+    }
+  }
+  fs.writeFileSync(owner, holder)
+  const at = new Date(now())
+  fs.utimesSync(dir, at, at)
+  return deviceHolder(env) === holder
+}
+
+function deviceHolder(env) {
+  try {
+    return fs.readFileSync(path.join(lockDir(env), 'device', 'owner'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function releaseDevice(env, holder) {
+  if (deviceHolder(env) !== holder) return false
+  fs.rmSync(path.join(lockDir(env), 'device'), { recursive: true, force: true })
+  return true
+}
+
+function holderOf(cwd, branch) {
+  if (!ISSUE_BRANCH.test(String(branch))) fail('device needs --branch, an issue branch')
+  return gitOut(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim() + '#' + branch
+}
+
+function changedSince(cwd, sha, head) {
+  if (!SHA.test(String(sha)) || !SHA.test(String(head))) fail('--sha and --head must be commit SHAs')
+  const out = spawnSync('git', ['-C', cwd, 'diff', '--name-only', '--no-renames', '-z', sha, head, '--'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  if (out.status !== 0) return null
+  return out.stdout.split('\0').filter(file => file && !isTest(file) && !DOC_FILE.test(file))
+}
+
+function proofLine({ backend, device, plans, sha, head, link, changed = null, checked = false }) {
   if (!SHA.test(String(sha)) || !SHA.test(String(head))) fail('--sha and --head must be commit SHAs')
   const short = String(sha).slice(0, 7)
   const where = [backend && backend + ' backend', device, plans && 'plan: ' + plans].filter(Boolean).join(' · ')
-  const stale = !String(head).startsWith(String(sha)) && !String(sha).startsWith(String(head))
+  const moved = !String(head).startsWith(String(sha)) && !String(sha).startsWith(String(head))
+  const stale = moved && (changed === null || (changed.length > 0 && !checked))
   const line = where + ', commit `' + short + '`: ' + (link ? '[screens on the issue](' + link + ')' : 'on the issue')
+  if (moved && !stale) return line + ' (no captured screen changed up to `' + String(head).slice(0, 7) + '`)'
   return stale ? line + ' — **out of date**: captured at `' + short + '`, the branch is now at `' + String(head).slice(0, 7) + '`' : line
 }
 
@@ -624,6 +679,7 @@ function checkProof(markdown, { uiChange = true } = {}) {
 
 const ISSUE_BRANCH = /^(?:issue-\d+|[A-Z][A-Z0-9]*-\d+)$/
 const ARTIFACT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(apk|app)$/
+const DOC_FILE = /(?:\.(?:md|mdx|rst|adoc)|(?:^|\/)LICENSE)$/
 const FLOW = /^[a-z0-9][a-z0-9-]{0,63}$/
 const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/
 const FLOW_MAX_S = 900
@@ -1043,7 +1099,23 @@ async function main(argv, rawEnv = process.env) {
       }
       return { locked: true }
     }
-    case 'line': return { line: proofLine({ backend: f.backend, device: f.device, plans: f.plans, sha: f.sha, head: f.head, link: f.link }) }
+    case 'line': return { line: proofLine({ backend: f.backend, device: f.device, plans: f.plans, sha: f.sha, head: f.head, link: f.link, changed: changedSince(process.cwd(), f.sha, f.head), checked: f.checked === true }) }
+    case 'changed': {
+      const files = changedSince(process.cwd(), f.sha, f.head)
+      if (files === null) fail('git does not know one of these commits: capture the screens again')
+      return { files }
+    }
+    case 'device': {
+      const holder = holderOf(process.cwd(), f.branch)
+      if (f._[0] === 'release') return { released: releaseDevice(env, holder) }
+      if (f._[0] !== 'acquire') fail('usage: proof.js device acquire --branch <branch> [--wait <s>] | device release --branch <branch>')
+      const deadline = Date.now() + 1000 * Math.min(Number(f.wait) || DEVICE_WAIT_S, 540)
+      while (!takeDevice(env, holder)) {
+        if (Date.now() > deadline) return { acquired: false }
+        await new Promise(resolve => setTimeout(resolve, 3000))
+      }
+      return { acquired: true }
+    }
     case 'check': return checkProof(f.file && f.file !== true ? fs.readFileSync(f.file, 'utf8') : fs.readFileSync(0, 'utf8'), { uiChange: f['no-ui'] !== true })
     case 'shrink': return shrink(f._, { width: Number(f.width) || 390 })
     case 'publish-github': return publishGithub(process.cwd(), { issue: f.issue, sha: f.sha, files: f._ })
@@ -1058,7 +1130,7 @@ async function main(argv, rawEnv = process.env) {
       if (f._[0] === 'run') return runFlow(process.cwd(), { name: f._[1], ref: f.ref === true ? undefined : f.ref, timeout: f.timeout, args: f._.slice(2) })
       return fail('usage: proof.js flow list [--ref <ref>] | flow run <name> [--ref <ref>] [--timeout <s>] [args...]')
     }
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker warm [--retry] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | line --backend --device --plans --sha --head [--link] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker warm [--retry] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | device acquire|release --branch <branch> | changed --sha <sha> --head <sha> | line --backend --device --plans --sha --head [--link] [--checked] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
   }
 }
 
@@ -1071,4 +1143,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, takeDevice, releaseDevice, DEVICE_WAIT_S, changedSince, proofLine, publishGithub, publishJira, shrink, flags, main }

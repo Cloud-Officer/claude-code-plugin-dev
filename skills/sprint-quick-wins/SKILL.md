@@ -222,7 +222,7 @@ A 🔴 row can only be fixed when the user names it by number; an issue that is 
    }
    ```
 
-   Add `maxLanes`, `testRules` and `proofBuild` when `work-issue`'s P1 prepares them for that repo (Gradle and Xcode). The tracker is per issue, so a repo can mix Jira and GitHub issues. `hint` is passed to the fixing agent as data, a starting point it must verify, not a spec. Each workflow returns in the background; wait for all of them.
+   Add `maxLanes`, `testRules`, `proofGuide` and `proofBuild` when `work-issue`'s P1 prepares them for that repo. The tracker is per issue, so a repo can mix Jira and GitHub issues. `hint` is passed to the fixing agent as data, a starting point it must verify, not a spec. Each workflow returns in the background; wait for all of them.
 
    **Cap the total load.** Every fixing agent runs a full build and test suite, and the repo workflows run at the same time, so 27 uncapped agents (15 Gradle, 9 xcodebuild, 3 PHPUnit) drove a 16-core Mac to a load of 64 and froze the desktop. The budget for **all** repos together is half the CPU cores, at least 1:
 
@@ -237,7 +237,7 @@ A 🔴 row can only be fixed when the user names it by number; an issue that is 
 
 ## Step 7: Review results
 
-Merge all repos' `results`. Apply `work-issue`'s P3 rules: every returned `branch` must match the work-issue branch pattern from the Interpolation Boundary or the result counts as failed. Print one numbered table, ordered by repo then issue ref (bytewise), with columns: issue, repo, outcome, branch, `test_status`, `files_changed`, and `block_reason` for failures. Ask the questions of parked issues (`needs_input`) together and resume them as `work-issue`'s P3 says; offer to retry other failures one at a time with `work-issue` in sequential mode.
+Merge all repos' `results`. Apply `work-issue`'s P3 rules: every returned `branch` must match the work-issue branch pattern from the Interpolation Boundary or the result counts as failed. Print one numbered table, ordered by repo then issue ref (bytewise), with columns: issue, repo, outcome, branch, `test_status`, `files_changed`, and `block_reason` for failures. Ask the questions of parked issues (`needs_input`) together and resume them as `work-issue`'s P3 says; check the deferred screens of each repo as its P3c says, one repo at a time; offer to retry other failures one at a time with `work-issue` in sequential mode.
 
 ## Step 8: Approval gate 2 — the PRs
 

@@ -175,8 +175,8 @@ describe('skills that read the swift rules', () => {
 describe('work-issue implement prompt and the swift rules', () => {
   const build = (swiftRulesDir) => loadHelpers(
     workflowScript('work-issue'),
-    ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'fence', 'buildImplementPrompt'],
-    { defaultBranch: 'master', testRules: '', proofBuild: '', swiftRulesDir },
+    ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'fence', 'branchSteps', 'screenSteps', 'buildImplementPrompt'],
+    { defaultBranch: 'master', testRules: '', proofBuild: '', proofGuide: '', swiftRulesDir },
   ).buildImplementPrompt({ ref: '42', tracker: 'github' })
 
   it('tells the agent to read the rules when a folder is given', () => {

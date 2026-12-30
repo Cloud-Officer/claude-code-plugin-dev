@@ -3,20 +3,23 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { applyUpdates, boardLines, boardText, DESCRIPTION, INPUT_SCHEMA, isBoardActive, parseInput, statusColor, TOOL, TOOL_ID } from './board.mjs'
 import { githubRepo, jiraBase, linkify, prUrls, refUrl } from './links.mjs'
-import { activeRun, applyFinal, boardBand, counts, finalResults, fit, GATES, gatesOf, isIssueRun, isTodoActive, MARKS, noProgress, noteProof, runBand, runRefs, statusText, todoBand, todoGates } from './progress.mjs'
+import { activeRun, applyFinal, boardBand, counts, finalResults, fit, GATES, gatesOf, isIssueRun, isTodoActive, MARKS, noProgress, noteProof, reviewFor, runBand, runRefs, statusText, todoBand, todoGates } from './progress.mjs'
 import type { GateKey, GateState } from './progress.mjs'
 import { cardTitle } from './report.mjs'
+import { dropAbandoned, isReviewShown, moveCard, noteReader, noteReviewAnswer, noteReviewCall, noteReviewOutput, pauseReviews, reviewBand, reviewState, reviewText } from './reviews.mjs'
 import { addAgent, agentName, agentSummary, attachPr, finishAgent, hasAgent, isWatched, noteCall, outcomeOf, runsText, startRun, tally, visible, workflowName } from './runs.mjs'
-import type { Board, Run, Todo } from './state'
+import type { Board, Review, Run, Todo } from './state'
 
 const PANE = 'co-dev-runs'
 const CARD_MIN_COLUMNS = 60
 const MARK = { running: '…', done: '✓', failed: '✗', stopped: '■' } as const
 
-const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { shape: 'runs-2' })
+const runs = atom({ plugin: 'co-dev', key: 'runs' } as const, [] as Run[], { shape: 'runs-3' })
 const board = atom({ plugin: 'co-dev', key: 'board' } as const, null as Board | null, { shape: 'board-1' })
 const todos = atom({ plugin: 'co-dev', key: 'todos' } as const, [] as Todo[], { shape: 'todos-1' })
 const prs = atom({ plugin: 'co-dev', key: 'prs' } as const, [] as string[], { shape: 'prs-1' })
+const reviews = atom({ plugin: 'co-dev', key: 'reviews' } as const, [] as Review[], { shape: 'reviews-1' })
+const card = atom({ plugin: 'co-dev', key: 'card' } as const, null as string | null, { shape: 'card-1' })
 
 type LinkContext = { repo: string | null; jira: string | null }
 
@@ -36,8 +39,39 @@ async function refreshStatus($: EngineInterface) {
   }
 }
 
-function gateLine(ref: string, gates: Record<GateKey, GateState>) {
-  return ref + '  ' + GATES.map(([key, label]) => MARKS[gates[key]] + ' ' + label).join('  ')
+function gateLine(ref: string, gates: Record<GateKey, GateState>, level: string | null) {
+  return ref + '  ' + GATES.map(([key, label]) => MARKS[gates[key]] + ' ' + label + (key === 'review' && level ? ' (' + level + ')' : '')).join('  ')
+}
+
+async function noteTodos($: EngineInterface, list: Todo[], id: string) {
+  const review = todoGates(list)?.review
+
+  await update($, todos, () => list)
+  const from = await read($, card)
+  await update($, card, () => id)
+  if (review === 'pending') await update($, reviews, dropAbandoned)
+  if (review === 'running' || review === 'done') await update($, reviews, all => moveCard(all, from, id))
+}
+
+function isReviewScript(command: unknown) {
+  const text = String(command ?? '')
+
+  return /review-state\.js["']?\s+(?:history|outcome)\b/.test(text) && !/\bgh\s+pr\s+create\b/.test(text)
+}
+
+async function noteReview($: EngineInterface, command: unknown, result: unknown) {
+  const stdout = (result as { stdout?: unknown } | undefined)?.stdout
+
+  if (typeof stdout !== 'string' || !/review-(?:state|level)\.js/.test(String(command))) return
+
+  const before = await read($, reviews)
+  const id = await read($, card)
+  const isListDone = todoGates(await read($, todos))?.review === 'done'
+  await update($, reviews, list => noteReviewOutput(list, command, stdout, id, isListDone))
+
+  for (const one of await read($, reviews)) {
+    if (one.level !== null && one.reason !== null && !before.some(old => old.pr === one.pr && old.level === one.level && old.reason === one.reason)) toast($, 'review', 'PR #' + one.pr + ' review level ' + one.level + ': ' + one.reason)
+  }
 }
 
 async function quietly(work: () => Promise<unknown>) {
@@ -74,6 +108,7 @@ async function noteResult($: EngineInterface, name: string | null, agentId: stri
 
   if (runName !== null && typeof runId === 'string') {
     await update($, runs, list => startRun(list, { runId, name: runName, toolUseId }))
+    await update($, reviews, pauseReviews)
     if (isWatched(runName)) void openPane($)
   }
 
@@ -103,7 +138,8 @@ export const register: Register = on => {
   on('command.run', { command: 'co-dev-runs' }, async $ => {
     const isPlaced = await openPane($)
     const current = await read($, board)
-    const text = runsText(await read($, runs)) + (current ? '\n\n' + boardText(current) : '')
+    const reviewed = await read($, reviews)
+    const text = runsText(await read($, runs)) + (reviewed.length ? '\n\n' + ['reviews', ...reviewed.map(one => '  ' + reviewText(one) + (one.reason ? ' · ' + one.reason : ''))].join('\n') : '') + (current ? '\n\n' + boardText(current) : '')
 
     return { text: isPlaced ? 'Parallel runs pane opened.\n\n' + text : text }
   })
@@ -115,6 +151,7 @@ export const register: Register = on => {
 
     if (input.action === 'set') {
       await update($, board, () => ({ title: input.title, groups: input.groups }))
+      await update($, reviews, pauseReviews)
     } else {
       const current = await read($, board)
 
@@ -143,12 +180,15 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
 
     if (agentId !== undefined) await quietly(() => noteStep($, agentId, e.tool, input))
-    if (agentId === undefined && e.tool === 'TodoWrite' && Array.isArray(input.todos)) await quietly(() => update($, todos, () => input.todos as Todo[]))
+    if (agentId === undefined && e.tool === 'TodoWrite' && Array.isArray(input.todos)) await quietly(() => noteTodos($, input.todos as Todo[], e.tool_use_id))
     if (e.tool === 'Bash') await quietly(() => update($, runs, list => noteProof(list, input.command)))
 
-    const ran = await next(e)
+    if (agentId === undefined && ['AskUserQuestion', 'Skill', 'Agent'].includes(e.tool)) await quietly(() => update($, reviews, list => noteReviewCall(list, e.tool, input)))
 
-    await quietly(() => noteResult($, name, agentId, JSON.stringify(e), ran.result, ran.text, e.tool_use_id))
+    const ran = await next(e).finally(() => (agentId === undefined && e.tool === 'AskUserQuestion' ? quietly(() => update($, reviews, noteReviewAnswer)) : undefined))
+
+    if (agentId === undefined && e.tool === 'Bash') await quietly(() => noteReview($, input.command, ran.result))
+    await quietly(() => noteResult($, name, agentId, JSON.stringify(e), ran.result, isReviewScript(input.command) ? undefined : ran.text, e.tool_use_id))
     await quietly(() => refreshStatus($))
 
     return ran
@@ -160,11 +200,13 @@ export const register: Register = on => {
     const agentId = spawned.agentId
 
     if (runId && agentId !== undefined) await quietly(() => noteAgent($, runId, agentId, e.description))
+    if (!runId && agentId !== undefined) await quietly(() => update($, reviews, list => noteReader(list, agentId, false)))
 
     return spawned
   }).catch(($, e, next) => next(e))
 
   on('agent.report', async ($, e, next) => {
+    await quietly(() => update($, reviews, list => noteReader(list, e.agentId, true)))
     await quietly(async () => {
       const known = hasAgent(await read($, runs), e.agentId)
 
@@ -187,6 +229,8 @@ export const register: Register = on => {
 
   on('session.append', async ($, e, next) => {
     const stored = await next(e)
+
+    if (e.agentId === undefined && (e.door === 'prompt' || e.door === 'command')) await quietly(() => update($, reviews, pauseReviews))
 
     if (e.agentId === undefined && e.door !== 'response' && e.door !== 'prompt') {
       await quietly(async () => {
@@ -216,7 +260,8 @@ export const register: Register = on => {
     const run = activeRun(await read($, runs))
     const current = await read($, board)
     const list = await read($, todos)
-    const parts = run ? runBand(run) : isBoardActive(current) && current ? boardBand(current) : isTodoActive(list) ? todoBand(list) : null
+    const reviewing = await read($, reviews)
+    const parts = run ? runBand(run) : reviewing.some(isReviewShown) ? reviewBand(reviewing) : isBoardActive(current) && current ? boardBand(current) : isTodoActive(list) ? todoBand(list) : null
 
     if (parts === null) return next(e)
 
@@ -226,16 +271,19 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    const gates: [string, Record<GateKey, GateState>][] = []
+    const gates: [string, Record<GateKey, GateState>, string | null][] = []
+    const all = await read($, reviews)
 
     if (e.props.tool === 'Workflow') {
       const run = (await read($, runs)).find(one => one.toolUseId === e.props.tool_use_id)
 
-      if (run && isIssueRun(run)) for (const ref of runRefs(run)) gates.push([ref, gatesOf(run, ref)])
+      if (run && isIssueRun(run)) for (const ref of runRefs(run)) gates.push([ref, gatesOf(run, ref, all), reviewFor(run, ref, all)?.level ?? null])
     } else if (e.props.tool === 'TodoWrite') {
       const found = todoGates(((e.props.input as { todos?: Todo[] } | undefined)?.todos) ?? [])
 
-      if (found) gates.push(['work-issue', found])
+      const mine = all.findLast(one => one.card !== null && one.card === e.props.tool_use_id)
+
+      if (found) gates.push(['work-issue', mine ? { ...found, review: reviewState(mine) } : found, mine?.level ?? null])
     }
 
     if (gates.length === 0) return next(e)
@@ -246,7 +294,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" borderStyle="round" paddingX={1}>
         {row}
-        {gates.map(([ref, one]) => <Text key={ref} wrap="truncate-end">{gateLine(ref, one)}</Text>)}
+        {gates.map(([ref, one, level]) => <Text key={ref} wrap="truncate-end">{gateLine(ref, one, level)}</Text>)}
       </Box>
     )
   })
@@ -278,7 +326,9 @@ export const register: Register = on => {
 
     const current = await read($, board)
 
-    if (shown.length === 0 && current === null) return <Text dimColor>No parallel run or progress board yet. It fills in when work-issue, sprint-quick-wins or code-review-deep starts its agents, or a long skill sets its board.</Text>
+    const reviewed = await read($, reviews)
+
+    if (shown.length === 0 && current === null && reviewed.length === 0) return <Text dimColor>No parallel run, review or progress board yet. It fills in when work-issue, sprint-quick-wins or code-review-deep starts its agents, /review-pr reviews a PR, or a long skill sets its board.</Text>
 
     return (
       <Box flexDirection="column">
@@ -287,6 +337,12 @@ export const register: Register = on => {
             {boardLines(current).map((line, index) => (line.kind === 'item'
               ? <Text key={String(index)} color={statusColor(line.status)} wrap="truncate-end">{line.text}</Text>
               : <Text key={String(index)} bold={line.kind !== 'blank'} dimColor={line.kind === 'rule'}>{line.text || ' '}</Text>))}
+          </Box>
+        )}
+        {reviewed.length > 0 && (
+          <Box flexDirection="column" marginBottom={1}>
+            <Text bold>Reviews</Text>
+            {reviewed.map(one => <Text key={one.url ?? String(one.pr)} wrap="truncate-end">{'  ' + MARKS[reviewState(one)] + ' ' + reviewText(one) + (one.reason ? ' · ' + one.reason : '')}</Text>)}
           </Box>
         )}
         {shown.map(run => (
