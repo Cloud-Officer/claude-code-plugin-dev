@@ -1,7 +1,7 @@
 ---
 name: review-pr
 description: Decide whether pull requests can merge. The first review of a PR reads its linked Jira or GitHub ticket, checks the code at the PR head does what the ticket asks, runs Claude's built-in /code-review at a chosen level (auto, low, medium, high, xhigh, max, ultra), checks the repository's conventions, and reports only findings proven in the code. A PR already reviewed gets a follow-up instead: were the earlier items fixed, and did the fixes break anything. Ends with a plain Yes, No or Can't confirm per PR, the ticket checklist, a numbered fix plan, a short list of non-blocking fixes, and an offer to apply them; --apply fixes them without that offer and asks only what needs a person; --post also posts the report on the PR. Use when the user wants to review one, several or all open PRs, re-review a PR after changes, asks if a PR is fine or ready to merge, or asks if a PR does what its ticket asks.
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(node:*), Bash(jq:*), Bash(echo:*), Read, Edit, Write, Grep, Glob, Skill, Agent, AskUserQuestion, mcp__github__pull_request_read, mcp__plugin_co-dev_github__pull_request_read, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue, mcp__co-dev__progress_board
+allowed-tools: Bash(git:*), Bash(gh:*), Bash(jira:*), Bash(node:*), Bash(jq:*), Bash(echo:*), Read, Edit, Write, Grep, Glob, Skill, Agent, AskUserQuestion, mcp__github__pull_request_read, mcp__plugin_co-dev_github__pull_request_read, mcp__github__issue_read, mcp__plugin_co-dev_github__issue_read, mcp__atlassian__getAccessibleAtlassianResources, mcp__atlassian__getJiraIssue
 ---
 
 # Review PR
@@ -35,9 +35,9 @@ Reject any argument that does not match, never sanitise it, and ask the user to 
 
 `<level>`, `--comment`, `--fix` and `--max-findings` apply to a first review only; a follow-up does not run `code-review`, so say in one line when a given flag had no effect.
 
-## Progress board
+## Progress
 
-Show this run's progress with `mcp__co-dev__progress_board` (when it is a deferred tool, load it with ToolSearch `select:mcp__co-dev__progress_board` before the first call): call it with `action: "set"`, a `title` naming this skill and what it runs on, and one item per PR, before that work starts, as `items: [{"name": "<item>"}]`; then call `action: "update"` with `updates: [{"name": "<item>", "status": "done"}]`, reusing the exact names, each time an item changes status (`running`, `done`, `blocked`, `question` while it waits on the user, `failed`). The board is drawn above the prompt and in `/co-dev-runs`, so do not print it yourself. If the tool is not available, carry on without it.
+The co-dev interface mod reads this review's stages from its own calls: `review-state.js`, `review-level.js`, `code-review` and the verifier agent. It shows each PR's level, stage and outcome above the prompt and in `/co-dev-runs`, so set no progress board: it would replace the board of a skill that called this one. For the stages to show, run each script in the foreground with its output unfiltered (no `jq`, no redirect).
 
 ## Step 1 — Repository and scope
 
@@ -97,7 +97,9 @@ List what the ticket asks for as short, checkable items: only things the code or
 
 ## Step 3 — Run the review
 
-With level `auto`, get the level of each PR first, and say it with its reasons in one line:
+**Say the level before the review starts**, as visible text of its own, whatever the output style: `Review level for #<PR>: **<level>** — <reason>`, where the reason is what the script printed, or `typed by you`. For a follow-up (Step 3b), say instead `Follow-up review of #<PR>: checks the earlier items and the fixes`.
+
+With level `auto`, get the level of each PR first:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-level.js" <PR>
@@ -392,9 +394,15 @@ Runs in place of the Step 8 question. A round is one pass through these steps, a
 
 Recommend **Fix it** when a confirmed blocker remains, otherwise the option you would pick.
 
+Record how each PR that is not `Yes` ended, so the board shows it:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/review-pr/scripts/review-state.js" outcome <PR> <accepted|left>
+```
+
 Then start one background CI watch on the final commit of each PR that was pushed here, as `create-pr` Step 6 describes, unless the calling skill said it watches CI.
 
-Finish with one line per PR: its outcome (`Yes`, `accepted` or `left to the user`), the items fixed, the final commit, and that CI is still running when it is. When another skill called this one, this is a hand-back, not the end of the run: continue with that skill's next step.
+Finish with one line per PR: its outcome (`Yes`, `accepted` or `left to the user`), the level it ran at, the items fixed, the final commit, and that CI is still running when it is. When another skill called this one, this is a hand-back, not the end of the run: continue with that skill's next step.
 
 ## Rules
 

@@ -633,3 +633,67 @@ test('flows run the default branch copy, by checked name, with output kept out o
   assert.throws(() => proof.runFlow(dir, { name: 'guest-sign-up', ref: '--upload-pack=x' }), /--ref/)
   assert.throws(() => proof.runFlow(dir, { name: 'missing', ref: sha }), /git show failed/)
 })
+
+function history() {
+  const dir = tmp()
+  const run = (...args) => spawnSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' })
+  const commit = files => {
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+      fs.writeFileSync(path.join(dir, name), text)
+    }
+    run('add', '-A')
+    run('commit', '-q', '-m', 'x')
+    return run('rev-parse', 'HEAD').stdout.trim()
+  }
+  run('init', '-q')
+  return { dir, commit }
+}
+
+test('one issue at a time holds the device, renews its turn, and loses it when it goes quiet', () => {
+  const env = { XDG_CACHE_HOME: tmp() }
+  let clock = Date.now()
+  const now = () => clock
+  const minutes = n => { clock += n * 60 * 1000 }
+  assert.strictEqual(proof.takeDevice(env, 'a', { now }), true)
+  assert.strictEqual(proof.takeDevice(env, 'b', { now }), false)
+  minutes(6)
+  assert.strictEqual(proof.takeDevice(env, 'a', { now }), true)
+  minutes(6)
+  assert.strictEqual(proof.takeDevice(env, 'b', { now }), false)
+  minutes(5)
+  assert.strictEqual(proof.takeDevice(env, 'b', { now }), true)
+  assert.strictEqual(proof.releaseDevice(env, 'a'), false)
+  assert.strictEqual(proof.takeDevice(env, 'a', { now }), false)
+  assert.strictEqual(proof.releaseDevice(env, 'b'), true)
+  assert.strictEqual(proof.takeDevice(env, 'a', { now }), true)
+  fs.rmSync(env.XDG_CACHE_HOME, { recursive: true })
+})
+
+test('the device command needs an issue branch and an action', async () => {
+  const env = { XDG_CACHE_HOME: tmp() }
+  assert.deepStrictEqual(await proof.main(['device', 'acquire', '--branch', 'issue-12'], env), { acquired: true })
+  assert.deepStrictEqual(await proof.main(['device', 'release', '--branch', 'issue-13'], env), { released: false })
+  assert.deepStrictEqual(await proof.main(['device', 'release', '--branch', 'issue-12'], env), { released: true })
+  await assert.rejects(proof.main(['device', 'acquire', '--branch', 'master'], env), /issue branch/)
+  await assert.rejects(proof.main(['device', 'steal', '--branch', 'issue-12'], env), /usage/)
+  fs.rmSync(env.XDG_CACHE_HOME, { recursive: true })
+})
+
+test('screens stay valid through tests and docs, and go out of date with the code', () => {
+  const { dir, commit } = history()
+  const shot = commit({ 'app/home.js': '1' })
+  const tested = commit({ 'tests/home.test.js': '1', 'README.md': '1' })
+  const fixed = commit({ 'app/home.js': '2' })
+  const line = (head, extra) => proof.proofLine({ backend: 'rc', sha: shot, head, changed: proof.changedSince(dir, shot, head), ...extra })
+  assert.deepStrictEqual(proof.changedSince(dir, shot, tested), [])
+  assert.deepStrictEqual(proof.changedSince(dir, shot, fixed), ['app/home.js'])
+  assert.match(line(tested), new RegExp('no captured screen changed up to `' + tested.slice(0, 7)))
+  assert.match(line(fixed), /out of date/)
+  assert.doesNotMatch(line(fixed, { checked: true }), /out of date/)
+  assert.strictEqual(proof.checkProof('## Visual proof\n\n' + line(tested)).stale, false)
+  assert.strictEqual(proof.changedSince(dir, 'f'.repeat(40), fixed), null)
+  assert.match(line('f'.repeat(40), { checked: true }), /out of date/)
+  assert.throws(() => proof.changedSince(dir, '--output=x', fixed), /commit SHAs/)
+  fs.rmSync(dir, { recursive: true })
+})

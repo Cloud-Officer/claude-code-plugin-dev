@@ -267,3 +267,19 @@ describe('review-pr report', () => {
     assert.ok(state.comment('7', deps).includes('<!-- co-dev:review-pr head=' + head + ' -->'))
   })
 })
+
+describe('review-pr outcome', () => {
+  it('closes a review with what the user chose, naming the PR', () => {
+    view.url = 'https://github.com/acme/app/pull/7'
+    assert.throws(() => state.main(['outcome', '7', 'accepted'], deps), /no review to close/)
+    assert.equal(start().url, view.url)
+    for (const value of ['accepted', 'left']) assert.deepEqual(JSON.parse(state.main(['outcome', '7', value], deps)), { pr: 7, url: view.url, outcome: value })
+    for (const bad of [['7', 'yes'], ['7'], ['x', 'left']]) assert.throws(() => state.main(['outcome', ...bad], deps), /outcome/)
+  })
+
+  it('is skipped only when the repository turned reviews off', () => {
+    view.url = 'https://github.com/acme/app/pull/7'
+    assert.throws(() => state.main(['outcome', '7', 'skipped'], deps), /only when WORK_ISSUE_REVIEW is off/)
+    assert.equal(JSON.parse(state.main(['outcome', '7', 'skipped'], { ...deps, env: { WORK_ISSUE_REVIEW: 'OFF' } })).outcome, 'skipped')
+  })
+})

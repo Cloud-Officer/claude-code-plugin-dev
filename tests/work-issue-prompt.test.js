@@ -8,8 +8,8 @@ const { ROOT, loadHelpers, workflowScript } = require('../scripts/workflow-helpe
 
 const { buildImplementPrompt } = loadHelpers(
   workflowScript('work-issue'),
-  ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'fence', 'buildImplementPrompt'],
-  { defaultBranch: 'master', testRules: '', proofBuild: '', swiftRulesDir: '' },
+  ['REF_PATTERN', 'TRACKER_REF', 'branchName', 'fence', 'branchSteps', 'screenSteps', 'buildImplementPrompt'],
+  { defaultBranch: 'master', testRules: '', proofBuild: '', proofGuide: '', swiftRulesDir: '' },
 )
 
 const squash = text => text.replace(/\s+/g, ' ').trim()

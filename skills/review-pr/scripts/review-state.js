@@ -18,6 +18,7 @@ const TAG = /^(?:ticket T\d+|bug|conflict|CI)$/
 const PROSE_REF = /[\w/-]+\.[A-Za-z]\w*:\d+/
 const FIRST_STEPS = ['review', 'ticket', 'design', 'conventions', 'ci']
 const FOLLOW_UP_STEPS = ['earlier', 'fix-diff', 'ci']
+const OUTCOMES = new Set(['accepted', 'left', 'skipped'])
 const MAX_SHOULD_FIX = 8
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 4
@@ -28,6 +29,7 @@ function defaults() {
   return {
     git: args => run('git', args),
     gh: args => run('gh', args),
+    env: process.env,
     now: () => new Date().toISOString(),
     stateDir: path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'co-dev', 'review-pr'),
   }
@@ -140,7 +142,7 @@ function postedReviews(view, viewer) {
 }
 
 function history(pr, options, deps) {
-  const view = JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'number,author,baseRefName,baseRefOid,headRefOid,reviews,comments']))
+  const view = JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'number,url,author,baseRefName,baseRefOid,headRefOid,reviews,comments']))
   const head = view.headRefOid
 
   if (!SHA.test(head)) throw new Error('PR ' + pr + ' has no valid head commit')
@@ -153,7 +155,7 @@ function history(pr, options, deps) {
   const local = load(deps, pr, 'last')
   const known = options.fresh ? [] : [...postedReviews(view, viewer), ...(local ? [{ ...local, source: 'this machine' }] : [])]
   const last = known.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]
-  const state = { pr: Number(pr), head, mode: last ? 'follow-up' : 'first' }
+  const state = { pr: Number(pr), url: view.url, head, mode: last ? 'follow-up' : 'first' }
 
   if (last) {
     if (attempt(() => deps.git(['cat-file', '-e', last.head + '^{commit}'])) === null) attempt(() => deps.git(['fetch', '--quiet', 'origin', last.head]))
@@ -395,17 +397,30 @@ function comment(pr, deps) {
   return last.report + '\n\n<!-- co-dev:review-pr head=' + last.head + ' -->\n'
 }
 
+function outcome(pr, value, deps) {
+  if (!OUTCOMES.has(value)) throw new Error('outcome must be ' + [...OUTCOMES].join(', '))
+  if (value === 'skipped') {
+    if (String(deps.env?.WORK_ISSUE_REVIEW ?? '').trim().toLowerCase() !== 'off') throw new Error('a review is skipped only when WORK_ISSUE_REVIEW is off')
+    return { pr: Number(pr), url: JSON.parse(deps.gh(['pr', 'view', String(pr), '--json', 'url'])).url, outcome: value }
+  }
+  const state = load(deps, pr, 'history')
+  if (!state) throw new Error('PR ' + pr + ' has no review to close')
+  return { pr: Number(pr), url: state.url, outcome: value }
+}
+
 function main(argv, deps = defaults()) {
   const [command, ...rest] = argv
   const at = command === 'history' ? rest.indexOf('--pushed') : -1
   const pushed = at < 0 ? null : rest.splice(at, 2)[1] ?? ''
+  const closing = command === 'outcome' ? rest.splice(1, 1)[0] : null
   const prs = rest.filter(a => a !== '--fresh')
 
-  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | comment <PR>')
+  if ((pushed !== null && !SHA.test(pushed)) || !prs.length || !prs.every(p => /^\d+$/.test(p)) || (rest.includes('--fresh') && command !== 'history')) throw new Error('usage: review-state.js history <PR> [--fresh] [--pushed <commit>] | record <PR> < findings.json | report <PR>... | decisions <PR>... | outcome <PR> accepted|left|skipped | comment <PR>')
   if (command === 'history') return JSON.stringify(history(prs[0], { fresh: rest.includes('--fresh'), pushed }, deps), null, 2) + '\n'
   if (command === 'report') return report(prs, deps)
   if (command === 'decisions') return JSON.stringify(decisions(prs, deps), null, 2) + '\n'
   if (command === 'comment') return comment(prs[0], deps)
+  if (command === 'outcome') return JSON.stringify(outcome(prs[0], closing, deps), null, 2) + '\n'
   if (command !== 'record') throw new Error('unknown command ' + command)
 
   const found = record(prs[0], JSON.parse(fs.readFileSync(0, 'utf8')), deps)
@@ -422,4 +437,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { history, record, report, decisions, comment, verdict, main }
+module.exports = { history, record, report, decisions, comment, outcome, verdict, main }

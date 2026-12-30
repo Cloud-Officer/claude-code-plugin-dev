@@ -2,8 +2,9 @@ export const WATCHED = ['work-issue-parallel', 'sprint-quick-wins-analyse', 'cod
 const MAX_RUNS = 5
 const STEP_LENGTH = 60
 const OUTCOME_LENGTH = 80
-const BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c)\s+(?:issue-(\d+)|([A-Z][A-Z0-9]{1,9}-\d+))\b/
+const BRANCH = /\bgit\s+(?:-C\s+\S+\s+)?(?:checkout(?:\s+-b)?|switch(?:\s+-c)?)\s+(?:issue-(\d+)|([A-Z][A-Z0-9]{1,9}-\d+))\b/
 const PHASES = [
+  [/\bproof\.js\b|\bsimctl\b|\badb\b/, 'checking screens'],
   [/\bgit\s+commit\b/, 'committing'],
   [/\bgit\s+(?:-C\s+\S+\s+)?(?:checkout\s+-b|switch\s+-c|fetch|worktree)\b/, 'branching'],
   [/\b(?:gh\s+issue\s+view|jira\s+issue\s+view)\b/, 'reading the issue'],
@@ -174,7 +175,7 @@ export function issueResult(one) {
     question: Array.isArray(one?.needs_input) && one.needs_input.length > 0,
     tests: typeof one?.test_status === 'string' && one.test_status.trim() !== '',
     docs: typeof one?.docs_status === 'string' && one.docs_status.trim() !== '',
-    proof: Array.isArray(one?.proof_targets) && one.proof_targets.length > 0,
+    proof: one?.proof_state === 'checked' ? 'checked' : Array.isArray(one?.proof_targets) && one.proof_targets.length > 0 ? 'due' : 'none',
     reason: one?.success === true ? null : String(one?.block_reason ?? '') || null,
   }
 }
@@ -228,6 +229,13 @@ function mentions(haystack, ref) {
   return [...found].some(match => match[1] === ref)
 }
 
+function isShippedWith(haystack, ref) {
+  const id = ref.replace(/[^A-Za-z0-9-]/g, '')
+  const own = /^\d+$/.test(id) ? '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+#' + id + '\\b|\\*\\*#' + id + ':\\*\\*' : '\\*\\*' + id + ':\\*\\*'
+
+  return new RegExp(own, 'i').test(haystack)
+}
+
 function agentRefs(agent) {
   return agent.refs?.length ? agent.refs : [agent.ref].filter(Boolean)
 }
@@ -259,7 +267,14 @@ export function attachPr(runs, { agentId, haystack, url }) {
 
   const agent = run.agents.find(matches)
 
-  return byRef(updateAgent(runs, agent.id, one => withPr(one, url)), agent)
+  const shipped = runRefsOf(run).filter(ref => isShippedWith(haystack, ref))
+  const linked = byRef(updateAgent(runs, agent.id, one => withPr(one, url)), agent)
+
+  return linked.map(one => (one.runId === run.runId ? { ...one, prsByRef: { ...one.prsByRef, ...Object.fromEntries(shipped.map(ref => [ref, url])) } } : one))
+}
+
+function runRefsOf(run) {
+  return [...new Set(run.agents.flatMap(agentRefs))]
 }
 
 export function visible(runs) {

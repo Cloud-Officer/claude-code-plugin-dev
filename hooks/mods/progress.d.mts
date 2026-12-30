@@ -1,6 +1,6 @@
-import type { Board, Run, Todo } from './state'
+import type { Board, Review, Run, Todo } from './state'
 
-export type GateKey = 'design' | 'challenge' | 'implement' | 'tests' | 'docs' | 'proof' | 'pr'
+export type GateKey = 'design' | 'challenge' | 'implement' | 'tests' | 'docs' | 'proof' | 'pr' | 'review'
 export type GateState = 'done' | 'running' | 'failed' | 'question' | 'skipped' | 'pending'
 export type Counts = { prs: number; blocked: number; questions: number }
 
@@ -9,7 +9,8 @@ export const MARKS: Record<GateState, string>
 export const NO_PROGRESS: string
 export function runRefs(run: Run): string[]
 export function isIssueRun(run: Run): boolean
-export function gatesOf(run: Run, ref: string): Record<GateKey, GateState>
+export function gatesOf(run: Run, ref: string, reviews?: readonly Review[]): Record<GateKey, GateState>
+export function reviewFor(run: Run, ref: string, reviews: readonly Review[]): Review | null
 export function refState(run: Run, ref: string): string
 export function activeRun(runs: readonly Run[]): Run | null
 export function runBand(run: Run): string[]
