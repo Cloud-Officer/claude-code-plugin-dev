@@ -329,6 +329,17 @@ describe('review-pr on a branch without a PR', () => {
     assert.equal(open().mode, 'first')
   })
 
+  it('starts again when the reviewed work was merged and the branch reopened', () => {
+    reviewBranch()
+    git('checkout', '-q', 'master')
+    git('merge', '-q', '--no-ff', '--no-edit', branch)
+    view.baseRefOid = git('rev-parse', 'HEAD').trim()
+    git('update-ref', 'refs/remotes/origin/master', 'HEAD')
+    git('checkout', '-q', '-B', branch, 'master')
+    view.headRefOid = commit({ 'new.js': 'x\n' }, 'reopened')
+    assert.deepEqual([open().mode, start().mode], ['first', 'first'])
+  })
+
   it('refuses a mix with PRs, a pushed commit, a comment and unsafe names', () => {
     for (const bad of [['report', '7', branch], ['history', branch, '--pushed', head], ['history', '-x'], ['history', 'a..b'], ['outcome', '7', 'left']]) assert.throws(() => state.main(bad, deps), /usage|unknown command/, bad.join(' '))
     assert.throws(() => state.main(['comment', branch], deps), /no PR to comment on/)

@@ -118,7 +118,7 @@ delete it and reread — if nothing got harder to UNDERSTAND, it was never neede
 
 ## Referenced by
 
-- `work-issue` — step 7 (implement) and the step 9 pre-PR gate
+- `work-issue` — step 7 (implement) and the step 8c pre-review sweep
 - `write-tests` — step 4 (generate) and its Important Rules
 - `migrate-code` — the rulebook and the per-file translate agents
 - `code-review-deep` — the `quality` agent flags violations of this file as findings

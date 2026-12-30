@@ -81,7 +81,7 @@ test('auto never raises a level and the verifier checks ticket claims by their o
 test('a branch review never pushes and commits signed, gated work', () => {
   const rules = between(reviewPr, '## Reviewing a branch before its PR exists', '## Step 1 —')
   assert.match(rules, /Nothing is pushed and `create-pr` is not called/)
-  assert.match(rules, /secret-gate\.js" --staged/)
+  assert.match(rules, /git add -A && node [^\n]*secret-gate\.js" --staged && git commit/)
   assert.match(rules, /gpgsig/)
   assert.match(rules, /`done` holds `conflict` in place of `ci`/)
 })
@@ -92,5 +92,6 @@ test('nothing refers to the removed visual helpers', () => {
   assert.ok(files.length > 100)
   const found = files.filter(f => /progress_board|co-dev-runs|hooks\/mods|[Pp]rogress board|review-state\.js"? outcome/.test(read(f)))
   assert.deepEqual(found, [])
+  assert.ok(!files.includes('tsconfig.json'))
   assert.ok(!('modules' in JSON.parse(read('hooks', 'hooks.json'))))
 })

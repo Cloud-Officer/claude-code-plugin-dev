@@ -48,9 +48,7 @@ Reject any argument that does not match, never sanitise it, and ask the user to 
 - **Fixing (Step 8).** Nothing is pushed and `create-pr` is not called. Work where the branch is checked out, only when `git status --porcelain` is empty there, or in `git worktree add ".claude/worktrees/<folder>" "<branch>"`. Commit there with a new commit, never an amend:
 
   ```bash
-  git add -A
-  node "${CLAUDE_PLUGIN_ROOT}/skills/create-pr/scripts/secret-gate.js" --staged
-  git commit -F - <<'COMMIT_MSG_EOF'
+  git add -A && node "${CLAUDE_PLUGIN_ROOT}/skills/create-pr/scripts/secret-gate.js" --staged && git commit -F - <<'COMMIT_MSG_EOF'
   <the ticket's commit prefix>: <what was fixed>
   COMMIT_MSG_EOF
   git cat-file commit HEAD | grep -q '^gpgsig' || echo UNSIGNED

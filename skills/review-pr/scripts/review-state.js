@@ -154,7 +154,8 @@ function readTarget(id, deps) {
 }
 
 function localReviews(id, view, deps) {
-  const isReviewOf = last => last && attempt(() => deps.git(['merge-base', '--is-ancestor', last.head, view.headRefOid])) !== null
+  const isIn = (commit, tip) => attempt(() => deps.git(['merge-base', '--is-ancestor', commit, tip])) !== null
+  const isReviewOf = last => last && isIn(last.head, view.headRefOid) && !isIn(last.head, view.baseRefOid)
   const own = load(deps, id, 'last')
   if (!isPr(id)) return isReviewOf(own) ? [own] : []
 

@@ -531,7 +531,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
    **Profiles.** A repository that builds several apps (for example two iOS schemes) lists them in `PROOF_PROFILES`. Each profile overrides any variable with a `_<PROFILE>` suffix (`PROOF_IOS_SCHEME_ETNA_MS`, `PROOF_ACCOUNTS_CLINIC`); variables without the suffix are shared. `config` then reports each profile. Capture for the profile(s) whose app the diff changes, every profile when the change is in shared code. Pass `--profile <name>` to every later `proof.js` command.
 
-   **The check.** Commit the code first with the issue-tagged message (step 9), so the captured commit is real, then run the numbered sub-steps below. Open every captured screen and compare it with the ticket, each acceptance criterion, the Figma design (step 2) when there is one, and the screens around it: text size, spacing, alignment, colours, cut or overlapping text, missing or extra elements, the error or empty state.
+   **The check.** Commit the code first with the issue-tagged message (step 8c), so the captured commit is real, then run the numbered sub-steps below. Open every captured screen and compare it with the ticket, each acceptance criterion, the Figma design (step 2) when there is one, and the screens around it: text size, spacing, alignment, colours, cut or overlapping text, missing or extra elements, the error or empty state.
 
    - **Wrong:** fix the code, `git add -A && git commit --amend --no-edit` (nothing is pushed yet), build again and capture the affected screens again. At most three fix rounds.
    - **Still wrong after three rounds, or how it should look is a choice:** ask with `AskUserQuestion`, naming the screen in plain words and giving the file's full path so the user can open it.
@@ -637,7 +637,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
    ```bash
    git add .
-   git commit -F - <<'COMMIT_MSG_EOF'
+   git diff --cached --quiet || git commit -F - <<'COMMIT_MSG_EOF'
    <PREFIX> #<issue>: <brief description>
    COMMIT_MSG_EOF
    ```
