@@ -823,6 +823,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 - Never create a PR without user confirmation, unless `WORK_ISSUE_AUTO_PR` is set to `1`/`true`/`yes` (auto-PR mode) — then open it as soon as its gates pass
 - Every PR goes through step 9b (P4b in a batch) unless `WORK_ISSUE_REVIEW` is `off`. A PR that does not reach `Yes` always goes to the user, and never moves to **Code Review** without a `Yes` or their acceptance. Auto-PR mode does not waive this
 - Parallel mode never asks "separate or combined PRs?": follow the user's instruction if given, else combine only branches that really conflict (`git merge-tree`) and open separate PRs for the rest
+- End the run with the full link of every PR it opened, one per line, all of a batch together; never open one in a browser
 - Commit messages: single line only, NO footers or signatures
 - NEVER add "Generated with Claude Code" or similar signatures to commits or PRs
 - Jira: Branch names must be UPPERCASE (matching Jira key format)

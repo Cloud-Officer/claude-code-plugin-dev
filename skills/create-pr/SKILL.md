@@ -185,10 +185,9 @@ PR_URL=$(gh pr create --base "$DEFAULT_BRANCH" --head "$CURRENT_BRANCH" --title 
 PR_BODY_EOF
 )
 echo "$PR_URL"
-open -g "$PR_URL" 2>/dev/null || true   # macOS only, never fatal; -g opens the tab without taking focus
 ```
 
-Always run the `open -g` line, whatever arguments the caller passed, and keep `-g` so the browser never steals focus from the window the user is working in.
+Print the link and never open it in a browser, not even with `open -g`: the browser takes focus from the window the user is working in.
 
 The body arrives on stdin through `--body-file -` and a quoted heredoc, never as a double-quoted `--body` argument: Step 2 authorises the body to be any valid markdown, backticks and quotes included, and inside a double-quoted argument a backtick executes and a `"` truncates. The quoted delimiter suppresses all expansion, so the body needs no escaping — this is the same answer `create-issue` uses for the identical sink, without its temp file. If the body or title itself contains a line reading exactly its heredoc delimiter, pick a different delimiter for that run. The title travels the same channel: it is captured into `PR_TITLE` through a quoted heredoc and passed as `"$PR_TITLE"` — a variable's value is not re-scanned for expansion inside double quotes, so the title needs no escaping either.
 
