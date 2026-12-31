@@ -268,18 +268,80 @@ describe('review-pr report', () => {
   })
 })
 
-describe('review-pr outcome', () => {
-  it('closes a review with what the user chose, naming the PR', () => {
-    view.url = 'https://github.com/acme/app/pull/7'
-    assert.throws(() => state.main(['outcome', '7', 'accepted'], deps), /no review to close/)
-    assert.equal(start().url, view.url)
-    for (const value of ['accepted', 'fixed', 'left']) assert.deepEqual(JSON.parse(state.main(['outcome', '7', value], deps)), { pr: 7, url: view.url, outcome: value })
-    for (const bad of [['7', 'yes'], ['7'], ['x', 'left']]) assert.throws(() => state.main(['outcome', ...bad], deps), /outcome/)
+describe('review-pr on a branch without a PR', () => {
+  const branch = 'issue-1'
+  const open = () => state.history(branch, { fresh: false }, deps)
+  const first = (extra = {}) => findings({ pr: branch, done: ['review', 'ticket', 'design', 'conventions', 'conflict'], ...extra })
+  const reviewBranch = () => {
+    open()
+    assert.deepEqual(state.record(branch, first(), deps), [])
+    return state.report([branch], deps)
+  }
+
+  beforeEach(() => {
+    git('branch', '-q', '-m', 'feature', branch)
+    git('update-ref', 'refs/remotes/origin/master', base)
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master')
+    view.headRefName = branch
+    view.isCrossRepository = false
+    const { gh } = deps
+    deps.gh = args => {
+      if (args[0] === 'pr' && args[2] !== '7') throw new Error('no PR for ' + args[2])
+      return gh(args)
+    }
   })
 
-  it('is skipped only when the repository turned reviews off', () => {
-    view.url = 'https://github.com/acme/app/pull/7'
-    assert.throws(() => state.main(['outcome', '7', 'skipped'], deps), /only when WORK_ISSUE_REVIEW is off/)
-    assert.equal(JSON.parse(state.main(['outcome', '7', 'skipped'], { ...deps, env: { WORK_ISSUE_REVIEW: 'OFF' } })).outcome, 'skipped')
+  it('reads the local head and the default branch, with nothing pushed', () => {
+    const found = open()
+    assert.deepEqual([found.pr, found.head, found.base, found.mode], [branch, head, base, 'first'])
+  })
+
+  it('says Yes without a build but not without the conflict check', () => {
+    assert.match(reviewBranch(), /^\| Branch \|[\s\S]*\| issue-1 \| #1 \| Yes \| Yes \| \*\*Yes\*\* \|/)
+    state.record(branch, first({ done: ['review', 'ticket', 'design', 'conventions', 'ci'] }), deps)
+    assert.match(state.report([branch], deps), /did not run: conflict/)
+  })
+
+  it('follows up after a fix commit, on the lines of the fix only', () => {
+    reviewBranch()
+    const reviewedHead = head
+    commit({ 'sum.js': 'const old = 1\nfunction sum(a, b) {\n  return a + b\n}\n' }, 'fix again')
+    const found = open()
+    assert.deepEqual([found.mode, found.reviewedHead, found.touched], ['follow-up', reviewedHead, { 'sum.js': [3] }])
+  })
+
+  it('is what the PR opened from that branch follows up on', () => {
+    reviewBranch()
+    const found = start()
+    assert.deepEqual([found.pr, found.mode, found.reviewedHead, found.sameHead], [7, 'follow-up', head, true])
+  })
+
+  it('does not carry over to a fork that uses the same branch name', () => {
+    reviewBranch()
+    view.isCrossRepository = true
+    assert.equal(start().mode, 'first')
+  })
+
+  it('starts again when the branch was recreated under the same name', () => {
+    reviewBranch()
+    git('checkout', '-q', '-B', branch, 'master')
+    commit({ 'new.js': 'x\n' }, 'other work')
+    assert.equal(open().mode, 'first')
+  })
+
+  it('starts again when the reviewed work was merged and the branch reopened', () => {
+    reviewBranch()
+    git('checkout', '-q', 'master')
+    git('merge', '-q', '--no-ff', '--no-edit', branch)
+    view.baseRefOid = git('rev-parse', 'HEAD').trim()
+    git('update-ref', 'refs/remotes/origin/master', 'HEAD')
+    git('checkout', '-q', '-B', branch, 'master')
+    view.headRefOid = commit({ 'new.js': 'x\n' }, 'reopened')
+    assert.deepEqual([open().mode, start().mode], ['first', 'first'])
+  })
+
+  it('refuses a mix with PRs, a pushed commit, a comment and unsafe names', () => {
+    for (const bad of [['report', '7', branch], ['history', branch, '--pushed', head], ['history', '-x'], ['history', 'a..b'], ['outcome', '7', 'left']]) assert.throws(() => state.main(bad, deps), /usage|unknown command/, bad.join(' '))
+    assert.throws(() => state.main(['comment', branch], deps), /no PR to comment on/)
   })
 })

@@ -22,7 +22,6 @@ Claude Code plugin for development workflow automation.
   * [Workspace context hook](#workspace-context-hook)
   * [direnv reload hook](#direnv-reload-hook)
   * [AWS SSO login hook](#aws-sso-login-hook)
-  * [Mods](#mods)
   * [Local Development](#local-development)
 * [Contributing](#contributing)
 
@@ -76,7 +75,6 @@ install works across multiple accounts and tenants.
 * Google Workspace integration (Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Tasks, Contacts, Chat) via optional [`workspace-mcp`](#google-workspace-mcp-optional) setup
 * Long runs that never wait unseen: a [hook](#ask-guard-hook) stops a long turn from ending on a plain-text question, and a [desktop notification](#waiting-notification-hook) fires whenever Claude waits for you
 * Outputs that cite only what was opened: a [claim guard](#claim-guard-hook) checks every doc, report, PR body, comment, email, Slack message and final answer for URLs, files, lines, tickets and PRs never opened in the session, and every session and subagent gets the rule that each claim carries its source
-* Interface [mods](#mods): clickable ticket links, a progress line above the prompt, milestone notices, gate checklists, a shared progress board, a live pane for parallel runs, report cards and a status line of counts
 
 ## Installation
 
@@ -981,7 +979,7 @@ vars, one-time auth commands, or remote MCP additions. Skills with no setup work
 | `twilio`                 | Manage Twilio — SMS/MMS/WhatsApp, calls, recordings, numbers, Messaging Services, Verify, Lookup, usage (read/write)    | Env: `TWILIO_ACCOUNT_SID` plus `TWILIO_API_KEY` and `TWILIO_API_SECRET` (Account → API keys & tokens) *(or)* `TWILIO_AUTH_TOKEN`, optional `TWILIO_REGION` and `TWILIO_EDGE`. Calls the REST API with `curl` + `jq` — no MCP. Asks before every write, and before sends, deletes and number purchases shows the exact target and cost     |
 | `verify-resolved-issues` | Audit resolved/fixed/done issues, verify fixes, close or reopen                                                         | GitHub: `gh auth login` *(or)* `GITHUB_TOKEN`. Jira: atlassian remote MCP *(or)* `jira init`                                                                                                                                                                                                                                              |
 | `weekly-dev-report`      | Weekly dev activity report from Jira sprint + GitHub                                                                    | atlassian remote MCP *(or)* `jira init`. GitHub: `gh auth login`. Optional env: `WEEKLY_DEV_REPORT_TO` (required for `--send`), `WEEKLY_DEV_REPORT_CC`, `GITHUB_USERNAME_MAP`, `WEEKLY_DEV_REPORT_ROLES` (cache path override)                                                                                                            |
-| `work-issue`             | Implement GitHub/Jira issue(s) end-to-end, open a PR, then review and fix it                                            | GitHub: `gh auth login` *(or)* `GITHUB_TOKEN`. Jira: atlassian remote MCP *(or)* `jira init`. Optional env: `WORK_ISSUE_AUTO_PR=1` opens PRs without asking; `WORK_ISSUE_REVIEW` sets the [review](#automatic-review-of-the-pr); `PROOF_*` turns on [visual proof](#visual-proof-of-frontend-changes)                                     |
+| `work-issue`             | Implement GitHub/Jira issue(s) end-to-end, review and fix, then open a PR                                               | GitHub: `gh auth login` *(or)* `GITHUB_TOKEN`. Jira: atlassian remote MCP *(or)* `jira init`. Optional env: `WORK_ISSUE_AUTO_PR=1` opens PRs without asking; `WORK_ISSUE_REVIEW` sets the [review](#automatic-review-before-the-pr); `PROOF_*` turns on [visual proof](#visual-proof-of-frontend-changes)                                 |
 | `write-tests`            | Generate and run tests in the repo's own framework; enforces 80/80 coverage; fixes flaky tests, then 10 passes in a row | None — uses the test runner already in the repo (RSpec, pytest, Jest/Vitest, go test, dotnet, xcodebuild, gradle, PHPUnit/Pest, cargo, ctest, …)                                                                                                                                                                                          |
 | `xcode`                  | Build, run, test, debug and inspect an Xcode project locally (schemes, destinations, test plans, LLDB, previews)        | macOS + Xcode 27 only. No credentials — but the bridge is off by default, see [Enable the Xcode MCP](#enable-the-xcode-mcp-macos). CLI fallback: `xcodebuild`, bundled with Xcode                                                                                                                                                         |
 
@@ -1155,11 +1153,11 @@ A ticket says what to build, not how. `work-issue` decides the how for every iss
 
 While coding, a departure from the design is written under **Differences from plan**, and a change of approach or impact goes back to step 3. The tests and docs gates fill in what was done against what was planned (for a bug, a root cause labelled Proven, Inferred or Unknown, and the result of a revert check that sees the new test fail again with only the fix reverted; before changing reported behaviour, `git log -S` shows whether it was deliberate, and if so you are asked), the docs gate includes the SOUP file, and `create-pr` copies the record into the PR template unchanged. A combined PR fills each template line once with every issue's value, prefixed by its ref (`**Decided by:** #123: AI (obvious). #124: Jane Doe.`), so it passes the CI `pr-body` check like a single-issue PR. In a batch, issues with an obvious design are built at once and the others wait, with every question asked together at the end. `review-pr` checks the code against the PR's Design and Impact sections and reports a mismatch as a design remark, which never blocks the merge on its own.
 
-### Automatic review of the PR
+### Automatic review before the PR
 
-Once its PR is open, `work-issue` runs `/review-pr auto <PR> --apply` on it, in a batch once for all the PRs, before the QA checklist, the posted screens and the move to **Code Review**. `sprint-quick-wins` does the same.
+Once the code, the tests and the docs are committed, and before anything is pushed, `work-issue` runs `/review-pr auto <branch> --apply` on the local branch, in a batch once for all the branches. The PR is opened only when the review ends with `Yes`, or when you accept what remains, so a PR that exists has already been reviewed. `sprint-quick-wins` does the same. The build only runs once the PR is open, and a failing one is fixed then.
 
-`auto` picks the level from the PR's Impact section and its diff (`skills/review-pr/scripts/review-level.js`), so the same PR always gets the same level. The level and its reason are printed before the review starts, and the board shows them with the stage each PR is at. The highest match wins, and a sensitive path counts even when the Impact line says `none`:
+`auto` picks the level from the Impact section (of the change record, or of the PR body for a PR) and the diff (`skills/review-pr/scripts/review-level.js`), so the same change always gets the same level. The level and its reason are printed before the review starts. The highest match wins, and a sensitive path counts even when the Impact line says `none`:
 
 | Level | When |
 | --- | --- |
@@ -1170,13 +1168,13 @@ Once its PR is open, `work-issue` runs `/review-pr auto <PR> --apply` on it, in 
 
 It never picks `max` or `ultra`. `WORK_ISSUE_REVIEW` in the repository's `.envrc` replaces the choice with `low`, `medium`, `high` or `xhigh`; `off` makes `work-issue` skip the review.
 
-With `--apply`, each finding is either fixed alone (one clear fix inside the ticket and the design) or asked: two sound fixes, a change to the design or its impact, scope beyond the ticket, a ticket item the code cannot settle, anything hard to undo. The questions come first and together, then the fixes go out in one push and a follow-up review checks them, at most two rounds. A PR that still does not reach `Yes` always comes to you: fix it, accept what remains, or leave it out of **Code Review**. The ticket items the review calls done are also checked by the independent verifier. The report is shown in the session and not posted on the PR.
+With `--apply`, each finding is either fixed alone (one clear fix inside the ticket and the design) or asked: two sound fixes, a change to the design or its impact, scope beyond the ticket, a ticket item the code cannot settle, anything hard to undo. The questions come first and together, then the fixes are committed and a follow-up review checks them, at most two rounds. A branch that still does not reach `Yes` always comes to you: fix it, accept what remains, or keep the branch without a PR. The ticket items the review calls done are also checked by the independent verifier. The report is shown in the session only.
 
-A later `/review-pr` on the same machine is a follow-up of this review; add `--fresh` for a full one.
+A later `/review-pr` of the PR on the same machine is a follow-up of this review; add `--fresh` for a full one.
 
 ### Visual proof of frontend changes
 
-When a `work-issue` change touches UI code, it can run the app against a test backend (RC, beta or a local dev server, never production) right after the code is written, before the tests, the docs, the PR and the review. It compares each screen with the ticket, its acceptance criteria and its Figma design, and fixes the code until the screen is right, at most three rounds; a screen that is still wrong, or a choice of how it should look, comes to you. The screens are then attached to the issue, so reviewers and testers look at them instead of running the build themselves. It is on in a repository whose `.envrc` sets the `PROOF_*` variables below; anywhere else the PR body says it was skipped.
+When a `work-issue` change touches UI code, it can run the app against a test backend (RC, beta or a local dev server, never production) right after the code is written, before the tests, the docs, the review and the PR. It compares each screen with the ticket, its acceptance criteria and its Figma design, and fixes the code until the screen is right, at most three rounds; a screen that is still wrong, or a choice of how it should look, comes to you. The screens are then attached to the issue, so reviewers and testers look at them instead of running the build themselves. It is on in a repository whose `.envrc` sets the `PROOF_*` variables below; anywhere else the PR body says it was skipped.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
@@ -1243,22 +1241,6 @@ Fenced and indented code blocks are not checked (inline backticks are), nor the 
 
 `hooks/notify-waiting.js` (needs `node`, macOS only) raises a desktop notification when Claude Code waits for you: on every `Notification` event (a permission prompt, Claude idle and waiting for your input, an MCP form) and when an `AskUserQuestion` dialog opens, with the first question as the message. The title names the project folder. It uses `terminal-notifier` when it is installed (`brew install terminal-notifier`) and `osascript` otherwise, and passes the text as arguments, never inside a script. Claude Code sends the permission and idle events only when you seem away from the terminal (no typing for about six seconds, or 60 seconds after a reply). `CO_DEV_NOTIFY=off` disables it.
 
-### Mods
-
-`hooks/hooks.json` also names a Claude Code hooks module, `hooks/mods/register.tsx`, which changes only what the interface draws. It never changes what a skill computes, what the model reads or whether a tool call runs:
-
-* **Ticket links.** In Claude's replies, `#123` and `owner/repo#123` (same GitHub owner as the session's `origin` remote) link to the GitHub issue, Jira keys such as `DEV-1234` link to `$JIRA_URL/browse/DEV-1234`, and bare GitHub pull request and issue URLs are shortened to `owner/repo#123`. Nothing is linked to any other host: without a `github.com` remote or an `https` `JIRA_URL` the references stay plain text. Code spans, code blocks, existing links and look-alikes such as `ISO-27001`, `UTF-8` or `SHA-256` are left alone.
-* **Parallel runs pane.** When `work-issue` (several issues), `sprint-quick-wins` or `code-review-deep` starts its workflow, a `Parallel runs` pane opens (unasked only on a terminal of 144 columns or more) with each agent's issue (the current one of `3 of 5` when one agent works several), what it is doing (`testing`, `linting`, `editing`…) with its edit and test-run counts, its latest step, and once it ends its outcome (the PR title, `blocked: <reason>`, or `2 ready, 1 blocked`) and every pull request opened for it. `/co-dev-runs` opens the pane, and prints the same list as text when no pane can be placed; the pane and the text also hold the progress board.
-* **Progress line above the prompt.** While a parallel run, a progress board or a single-issue `work-issue` todo list is active, one line above the prompt shows it at any width and on mobile, for example `work-issue · 4/6 done · IN-6007 testing · IN-6009 PR #88 · IN-6004 blocked`.
-* **Notices.** A one-line notice on the bar by the prompt when a pull request opens, an agent is blocked (with its reason), an issue waits for your answer, or the no-progress check reports a stuck run.
-* **Gate checklists.** Under a `work-issue` workflow call, one line per issue ticks its gates: Design, Challenge, Implement, Visual proof, Tests, Docs, PR and Review, with the review's level (`Review (high)`) (`✓` done, `…` running, `✗` failed, `?` waiting for you, `–` not needed, `·` not yet). A single-issue run gets the same line under its todo list.
-* **Review progress.** While `/review-pr` runs, alone or from `work-issue`, the line above the prompt shows each PR's level and stage, for example `review · PR #88 [high] code review (2/5 reviewers done)`: reading the ticket, code review, checking findings, writing the report, fixing, checking the fixes, waiting for your answer. `/co-dev-runs` also gives the reason for the level.
-* **Progress board.** The `mcp__co-dev__progress_board` tool lets a long skill (`triage-monitoring`, `review-aws-cost`, `weekly-dev-report`, `verify-resolved-issues`, `sprint-quick-wins`, `migrate-code`) set its items and update each status (`running`, `done`, `blocked`, `question`, `failed`…); the board feeds the progress line and shows in `/co-dev-runs`.
-* **Report cards.** A reply holding a severity table (the `triage-monitoring` severity summary, the `review-aws-cost` summary, with its verified saving in the heading), the `review-pr` verdict table or the `verify-resolved-issues` counts is drawn inside a card headed with the counts, for example `Report · 3 findings: 1 Critical · 2 High` or `Review · 3 PRs: 1 Yes · 1 No · 1 Can't confirm`. On a terminal narrower than 60 columns it stays plain text.
-* **Status line.** Counts only, for this session: `co-dev: 3 PRs opened · 1 blocked · 2 questions waiting`. Nothing on it measures time.
-
-Without mods (an older Claude Code, `claude -p`, the SDK, or mods turned off) every skill prints the same text as before, so nothing depends on them.
-
 ### Local Development
 
 ```bash
@@ -1272,8 +1254,6 @@ node scripts/check-workflow-syntax.js
 node scripts/check-repo-consistency.js
 npm test
 ```
-
-`npm test` and CI also run the mod tests, `hooks/mods/*.test.tsx`, against Claude Code's own test kit with `npx -y @anthropic-ai/claude-code@latest plugin test .` (unpinned, so it tests the current Claude Code release; it needs network access but no login). Two more checks run by hand: `claude plugin validate .` reads the hooks module the way Claude Code loads it, and `tsc -p .` type-checks the module once Claude Code has written its API declarations to `.claude-plugin/types/` (an interactive `claude --plugin-dir .` session writes them; the folder is not committed).
 
 ## Contributing
 
