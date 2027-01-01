@@ -1116,7 +1116,7 @@ Values are cached for 24 hours in `~/.cache/co-dev/compliance/` (the last cached
 
 ### Worktree guard hook
 
-The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, needs `node`). It blocks `git worktree add` when the new worktree is not inside the repository under `.claude/worktrees/` or `.worktrees/`, so sessions cannot leave `<repo>-<branch>` folders next to the repo. Nested folders are accepted, and so are paths held in a variable assigned once earlier in the same command or built from `$(git rev-parse --show-toplevel)`. A value the hook cannot know, such as `$BRANCH`, is accepted only after one of the two folders, as in `.worktrees/$BRANCH`. The denial gives the full literal path to use instead, with each `/` of the branch name replaced by `-`.
+The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, needs `node`). It blocks `git worktree add` when the new worktree is not inside the repository under `.claude/worktrees/` or `.worktrees/`, so sessions cannot leave `<repo>-<branch>` folders next to the repo. Nested folders are accepted, and so are paths held in a variable assigned once earlier in the same command or built from `$(git rev-parse --show-toplevel)`. A value the hook cannot know, such as `$BRANCH`, is accepted only after one of the two folders, as in `.worktrees/$BRANCH`. The denial gives the literal path to use instead, with each `/` of the branch name replaced by `-`: a full path, or one relative to the repository root when the command changes folder.
 
 ### Run guard hook
 

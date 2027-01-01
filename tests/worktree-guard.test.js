@@ -161,13 +161,15 @@ test('scans subshells, unquoted substitutions and unterminated expansions', () =
     '(git worktree add ../x)',
     'x=$(git worktree add ../x)',
     'x=`git worktree add ../x`',
+    'x="$(git worktree add ../x)"',
+    'OUT="$(git worktree add ../x -b x 2>&1)"; echo "$OUT"',
     'W=../x; echo $(git worktree add $W)',
     'echo $(git worktree add ../x',
     'echo ${A; git worktree add ../x',
     'echo $(echo ${a; git worktree add ../x',
     'echo a) b; git worktree add ../x',
   ])
-  allAllowed(['x="$(git worktree add ../x)"', 'git worktree add', 'git worktree add --'])
+  allAllowed(['git worktree add', 'git worktree add --'])
 })
 
 test('accepts the paths its own refusal recommends', t => {
@@ -234,4 +236,94 @@ test('finds the real repository root when run as a hook from a subfolder', t => 
 
   assert.strictEqual(hook('R=$(git rev-parse --show-toplevel); git worktree add "$R/.claude/worktrees/feat/x"'), '')
   assert.strictEqual(JSON.parse(hook('git worktree add .claude/worktrees/x')).hookSpecificOutput.permissionDecision, 'deny')
+})
+
+test('reads an assignment that has a comment, a redirect or an export', () => {
+  allAllowed([
+    'W=.claude/worktrees/x # new worktree\ngit worktree add "$W"',
+    'W=.claude/worktrees/x 2>/dev/null; git worktree add "$W"',
+    'export W=.claude/worktrees/x; git worktree add "$W"',
+    'W=.claude/worktrees/x; export W; git worktree add "$W"',
+    'git worktree add > "$LOG" 2>&1 .claude/worktrees/x',
+  ])
+  allDenied([
+    'W=.claude/worktrees/x; W=../out 2>/dev/null; git worktree add "$W"',
+    'W=.claude/worktrees/x; export W=../out; git worktree add "$W"',
+    'git worktree add > .claude/worktrees/log ../x',
+    'git worktree add ../x>/dev/null',
+  ])
+})
+
+test('resolves the repository root substitution when its errors are silenced', () => {
+  allAllowed(['ROOT=$(git rev-parse --show-toplevel 2>/dev/null); git worktree add "$ROOT/.claude/worktrees/x"'])
+  allDenied(['ROOT=$(git rev-parse --show-toplevel || echo /tmp); git worktree add "$ROOT/.claude/worktrees/x"'])
+})
+
+test('skips comments and heredoc text', () => {
+  allAllowed([
+    "cat > notes.md <<'EOF'\ngit worktree add ../x\nEOF",
+    'git commit -m "$(cat <<\'EOF\'\ngit worktree add ../x\nEOF\n)"',
+    '# git worktree add ../x',
+  ])
+  allDenied([
+    "# Don't touch the main checkout\ngit worktree add ../x",
+    'git worktree add ../x#1',
+  ])
+})
+
+test('expands the home folder only when it is not quoted', () => {
+  const home = os.homedir()
+  const inHome = command => decide({ tool_name: 'Bash', cwd: home, repoRoot: home, tool_input: { command } })
+
+  assert.strictEqual(inHome('git worktree add ~/.claude/worktrees/x'), null)
+  assert.strictEqual(inHome('W=~/.claude/worktrees/x; git worktree add "$W"'), null)
+  assert.strictEqual(inHome('git -C ~ worktree add .claude/worktrees/x'), null)
+  assert.ok(inHome('git worktree add "~/.claude/worktrees/x"'))
+  assert.ok(inHome('W="~/.claude/worktrees/x"; git worktree add "$W"'))
+  assert.ok(!reasonOf(inHome('git -C ~ worktree add ../x')).includes('~'))
+})
+
+test('judges a relative path on its own when the folder git runs in is unknown', t => {
+  const repo = tempRepo(t)
+  const sub = path.join(repo, 'src')
+  fs.mkdirSync(sub)
+
+  for (const prefix of ['R=$(pick); git -C "$R"', 'cd "$R" && git', `cd ${repo} && git`, 'cd .. && git -C app']) {
+    assert.strictEqual(decideIn(sub, `${prefix} worktree add .claude/worktrees/x`), null, prefix)
+    for (const target of ['../x', '../.claude/worktrees/x', '.claude/worktrees/../../../x', '$B/.claude/worktrees/x']) {
+      assert.ok(decideIn(sub, `${prefix} worktree add ${target}`), prefix + ' ' + target)
+    }
+  }
+  assert.ok(decideIn(sub, '(cd "$R"); git worktree add .claude/worktrees/x'))
+})
+
+test('recommends a relative path when the command changes folder', t => {
+  const workspace = path.dirname(tempRepo(t, 'app'))
+  const reason = reasonOf(decideIn(workspace, 'cd app && git worktree add ../app-x -b x'))
+
+  assert.ok(reason.includes('from the root of the repository: ".claude/worktrees/<branch>"'))
+  assert.ok(!reason.includes(workspace))
+  assert.strictEqual(decideIn(workspace, 'cd app && git worktree add ".claude/worktrees/x" -b x'), null)
+})
+
+test('accepts a repository whose .claude is a link', t => {
+  const repo = tempRepo(t)
+  const dotfiles = path.join(path.dirname(repo), 'dotfiles')
+  fs.mkdirSync(dotfiles)
+  fs.symlinkSync(dotfiles, path.join(repo, '.claude'))
+
+  assert.strictEqual(decideIn(repo, 'git worktree add .claude/worktrees/x'), null)
+  assert.strictEqual(decideIn(repo, `git worktree add "${repo}/.claude/worktrees/x"`), null)
+  assert.ok(decideIn(repo, 'git worktree add .claude/x'))
+})
+
+test('recommends the main checkout from inside a worktree', t => {
+  const repo = tempRepo(t)
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' })
+  git('commit', '-q', '--allow-empty', '-m', 'c')
+  git('worktree', 'add', '-q', '.claude/worktrees/a')
+  const inside = path.join(repo, '.claude/worktrees/a')
+
+  assert.strictEqual(decideIn(inside, `git worktree add ${repo}/.claude/worktrees/b`), null)
+  assert.ok(reasonOf(decideIn(inside, 'git worktree add ../../../../b')).includes(`"${fs.realpathSync(repo)}/.claude/worktrees/<branch>"`))
 })

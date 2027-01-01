@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+const { stripHeredocs } = require('./lib/heredoc.js')
 const { runHook, deny } = require('./lib/hook-io.js')
 const path = require('node:path')
 const os = require('node:os')
@@ -10,7 +11,9 @@ const { execFileSync } = require('node:child_process')
 const ALLOWED_PARENTS = ['.claude/worktrees', '.worktrees']
 const GIT_OPTS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env'])
 const ADD_OPTS_WITH_VALUE = new Set(['-b', '-B', '--reason'])
-const ROOT_COMMAND = 'git rev-parse --show-toplevel'
+const ROOT_COMMAND = /^git rev-parse --show-toplevel(?:\s+2>\s*\/dev\/null)?$/
+const REDIRECT = /&>>?|<<<|<<-?|<>|>>|>\||[<>]&|[<>](?!\()/y
+const FOLDER_COMMANDS = new Set(['cd', 'pushd', 'popd'])
 const UNKNOWN_SEGMENT = '\uFFFD'
 const KEYWORDS = new Set(['{', 'do', 'then', 'else', 'elif', 'if', 'while', 'until', '!', 'time'])
 const NAME_COMMANDS = new Set(['for', 'select', 'read', 'mapfile', 'readarray', 'getopts', 'unset', 'export', 'declare', 'typeset', 'local', 'readonly', 'let'])
@@ -68,6 +71,7 @@ function parse(command, outer = null, statements = []) {
   let word = null
   let quote = null
   let before = null
+  let isRedirectTarget = false
 
   const add = (text, quoted) => {
     word = word ?? []
@@ -76,11 +80,13 @@ function parse(command, outer = null, statements = []) {
     else word.push({ text, quoted })
   }
   const push = () => {
-    if (word) words.push(word)
+    if (word && !isRedirectTarget) words.push(word)
+    if (word) isRedirectTarget = false
     word = null
   }
   const end = op => {
     push()
+    isRedirectTarget = false
     if (words.length) statements.push({ words, scope, before, after: op, index: statements.length })
     if (words.length || op !== '\n') before = op
     words = []
@@ -90,9 +96,11 @@ function parse(command, outer = null, statements = []) {
     const c = command[i]
     const next = command[i + 1]
     const expansion = quote !== "'" && (c === '$' || c === '`') ? readExpansion(command, i) : null
+    REDIRECT.lastIndex = i
+    const redirect = quote ? null : REDIRECT.exec(command)
 
     if (expansion) {
-      if (expansion.body !== undefined && !quote) parse(expansion.body, scope, statements)
+      if (expansion.body !== undefined) parse(stripHeredocs(expansion.body), scope, statements)
       word = word ?? []
       word.push({ ...expansion, quoted: quote !== null })
       i += expansion.raw.length - 1
@@ -105,6 +113,14 @@ function parse(command, outer = null, statements = []) {
     } else if (c === '"' || c === "'") {
       quote = c
       add('', true)
+    } else if (redirect) {
+      if (/^\d+$/.test(textOf(word ?? []))) word = null
+      push()
+      isRedirectTarget = true
+      i += redirect[0].length - 1
+    } else if (c === '#' && !word) {
+      const eol = command.indexOf('\n', i)
+      i = (eol === -1 ? command.length : eol) - 1
     } else if ((c === '&' || c === '|') && next === c) {
       end(c + c)
       i++
@@ -149,8 +165,11 @@ function collectAssignments(statements) {
     const found = []
     for (let a; i < words.length && (a = readAssignment(words[i])); i++) found.push(a)
 
-    if (i === words.length) {
-      const reliable = before !== '||' && before !== '|' && after !== '|' && after !== '&'
+    const reliable = before !== '||' && before !== '|' && after !== '|' && after !== '&'
+    const isExport = i < words.length && textOf(words[i]) === 'export'
+    if (isExport) found.push(...words.slice(i + 1).map(readAssignment).filter(Boolean))
+
+    if (i === words.length || isExport) {
       for (const { name, append, value } of found) record(name, reliable && !append ? { statement, value } : null)
     } else if (NAME_COMMANDS.has(textOf(words[i]))) {
       for (const word of words.slice(i + 1)) {
@@ -175,13 +194,13 @@ function expand(word, statement, assigned, root) {
     if (part.text !== undefined) return [part]
 
     let value = null
-    if (part.body?.trim() === ROOT_COMMAND) {
+    if (ROOT_COMMAND.test(part.body?.trim() ?? '')) {
       value = [{ text: root() }]
     } else if (part.name) {
       const all = assigned.get(part.name) ?? []
       const only = all.length === 1 ? all[0] : null
       if (only && only.statement.index < statement.index && isVisible(only.statement, statement)) {
-        value = expand(only.value, only.statement, assigned, root)
+        value = expandHome(expand(only.value, only.statement, assigned, root))
       }
     }
 
@@ -194,10 +213,12 @@ function worktreeAddTargets(command, root) {
   const targets = []
   const statements = parse(command)
   const assigned = collectAssignments(statements)
+  const folderChanges = statements.filter(s => FOLDER_COMMANDS.has(textOf(s.words.find(w => !KEYWORDS.has(textOf(w))) ?? [])))
 
   for (const statement of statements) {
     const words = statement.words.map(w => expand(w, statement, assigned, root))
     const tokens = words.map(textOf)
+    const changesFolder = folderChanges.some(s => s.index < statement.index && isVisible(s, statement))
     const gitAt = tokens.findIndex(t => t === 'git' || t.endsWith('/git'))
     if (gitAt === -1) continue
 
@@ -206,7 +227,7 @@ function worktreeAddTargets(command, root) {
 
     while (i < tokens.length && tokens[i].startsWith('-')) {
       const opt = tokens[i]
-      if (opt === '-C') gitDir = words[i + 1]?.every(p => p.text !== undefined) ? tokens[i + 1] : null
+      if (opt === '-C') gitDir = words[i + 1]
       i += GIT_OPTS_WITH_VALUE.has(opt) ? 2 : 1
     }
 
@@ -216,14 +237,14 @@ function worktreeAddTargets(command, root) {
       const t = tokens[j]
 
       if (t === '--') {
-        if (words[j + 1] !== undefined) targets.push({ target: words[j + 1], gitDir })
+        if (words[j + 1] !== undefined) targets.push({ target: words[j + 1], gitDir, changesFolder })
         break
       }
 
       if (ADD_OPTS_WITH_VALUE.has(t)) {
         j++
       } else if (!t.startsWith('-')) {
-        targets.push({ target: words[j], gitDir })
+        targets.push({ target: words[j], gitDir, changesFolder })
         break
       }
     }
@@ -240,12 +261,21 @@ function realpath(dir) {
   }
 }
 
-function repoRoot(dir) {
+function repoRoots(dir) {
   try {
-    return execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim() || dir
+    const out = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 })
+    const [top, common] = out.trim().split('\n')
+    return { top, main: path.basename(common) === '.git' ? path.dirname(common) : top }
   } catch {
-    return dir
+    return { top: dir, main: dir }
   }
+}
+
+function expandHome(parts) {
+  const at = parts.findIndex(p => p.quoted || p.text !== '')
+  const first = parts[at]
+  if (first?.text === undefined || first.quoted || !/^~(?:\/|$)/.test(textOf(parts))) return parts
+  return [{ text: os.homedir() + first.text.slice(1) }, ...parts.slice(at + 1)]
 }
 
 function physicalPath(file) {
@@ -257,13 +287,14 @@ function physicalPath(file) {
   return at
 }
 
-function isAllowed(target, base, top) {
-  const parents = ALLOWED_PARENTS.map(p => path.join(physicalPath(top), p))
+function isAllowed({ target, base, roots }) {
+  const isRelative = base === null && !path.isAbsolute(textOf(target))
+  const from = isRelative ? path.sep : base ?? path.sep
+  const parents = (isRelative ? [path.sep] : [roots.top, roots.main])
+    .flatMap(root => ALLOWED_PARENTS.map(p => path.join(physicalPath(root), p)))
+    .flatMap(parent => [parent, physicalPath(parent)])
   const isBelow = (file, parent) => file.startsWith(parent + path.sep)
-  const locate = text => {
-    const file = text === '~' || text.startsWith('~/') ? os.homedir() + text.slice(1) : text
-    return physicalPath(path.isAbsolute(file) ? file : base + path.sep + file)
-  }
+  const locate = text => physicalPath(path.isAbsolute(text) ? text : from + path.sep + text)
 
   const unknownAt = target.findIndex(p => p.text === undefined)
   if (unknownAt !== -1) {
@@ -272,25 +303,37 @@ function isAllowed(target, base, top) {
     if (!folder || !parents.some(p => locate(folder) === p || isBelow(locate(folder), p))) return false
   }
 
-  const file = locate(target.map(p => p.text ?? UNKNOWN_SEGMENT).join(''))
+  const full = target.map(p => p.text ?? UNKNOWN_SEGMENT).join('')
+  if (isRelative && /^\.\.(?:\/|$)/.test(path.normalize(full))) return false
+
+  const file = locate(full)
   return parents.some(p => isBelow(file, p))
+}
+
+// The folder git runs in, or null when the command changes it in a way that is not followed.
+function baseFolder(gitDir, changesFolder, cwd) {
+  const dir = expandHome(gitDir ?? [])
+  const text = textOf(dir)
+  if (dir.some(p => p.text === undefined) || (changesFolder && !path.isAbsolute(text))) return null
+  return realpath(path.resolve(cwd, text))
 }
 
 function decide(input) {
   if (input?.tool_name !== 'Bash') return null
 
   const cwd = input.cwd || '/'
-  const rootOf = dir => input.repoRoot ?? repoRoot(dir)
-  const bad = worktreeAddTargets(String(input.tool_input?.command ?? ''), () => rootOf(cwd))
-    .map(({ target, gitDir }) => {
-      const base = realpath(gitDir ? path.resolve(cwd, gitDir) : cwd)
-      return { target, base, top: rootOf(base) }
+  const rootsOf = dir => (input.repoRoot ? { top: input.repoRoot, main: input.repoRoot } : repoRoots(dir))
+  const bad = worktreeAddTargets(stripHeredocs(String(input.tool_input?.command ?? '')), () => rootsOf(cwd).top)
+    .map(({ target, gitDir, changesFolder }) => {
+      const base = baseFolder(gitDir, changesFolder, cwd)
+      return { target: expandHome(target), base, roots: rootsOf(base ?? cwd) }
     })
-    .filter(({ target, base, top }) => !isAllowed(target, base, top))
+    .filter(item => !isAllowed(item))
   if (!bad.length) return null
 
-  const { top } = bad[0]
-  return deny('git worktree add outside the repository is blocked (' + bad.map(b => textOf(b.target)).join(', ') + '): it leaves folders next to the repo that nothing cleans up. Create the worktree inside the repo instead, with the path written out: "' + top + '/.claude/worktrees/<branch>" (or "' + top + '/.worktrees/<branch>" if the repo already uses that), where <branch> is the branch name with each / replaced by -. Or use the co-dev:work-issue skill, which manages worktrees for you.')
+  const prefix = bad.some(b => b.base === null) ? '' : bad[0].roots.main + '/'
+  const where = prefix ? 'with the path written out' : 'from the root of the repository'
+  return deny('git worktree add outside the repository is blocked (' + bad.map(b => textOf(b.target)).join(', ') + '): it leaves folders next to the repo that nothing cleans up. Create the worktree inside the repo instead, ' + where + ': "' + prefix + '.claude/worktrees/<branch>" (or "' + prefix + '.worktrees/<branch>" if the repo already uses that), where <branch> is the branch name with each / replaced by -. Or use the co-dev:work-issue skill, which manages worktrees for you.')
 }
 
 if (require.main === module) {
