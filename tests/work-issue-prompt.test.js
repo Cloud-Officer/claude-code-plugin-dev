@@ -146,7 +146,7 @@ test('the change record headings match in the skill and the implement prompt, wi
     assert.ok(doc.includes(label), 'SKILL.md lacks ' + label)
     assert.ok(prompt.includes(label), 'implement prompt lacks ' + label)
   }
-  const exactNone = 'When behaviour does not change, write exactly `none` on an Impact line, with no explanation, also for a change that only adds tests.'
+  const exactNone = 'When behaviour does not change, write exactly `none` on an Impact line, with no explanation, also for a change that only adds tests. A dependency, schema or risk control the change touches is still described, even when behaviour stays the same.'
   assert.ok(squash(doc).includes(exactNone))
   assert.ok(squash(prompt).includes(exactNone))
   assert.doesNotMatch(doc, /three architect agents/)
