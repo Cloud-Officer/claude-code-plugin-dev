@@ -1157,14 +1157,14 @@ While coding, a departure from the design is written under **Differences from pl
 
 Once the code, the tests and the docs are committed, and before anything is pushed, `work-issue` runs `/review-pr auto <branch> --apply` on the local branch, in a batch once for all the branches. The PR is opened only when the review ends with `Yes`, or when you accept what remains, so a PR that exists has already been reviewed. `sprint-quick-wins` does the same. The build only runs once the PR is open, and a failing one is fixed then.
 
-`auto` picks the level from the Impact section (of the change record, or of the PR body for a PR) and the diff (`skills/review-pr/scripts/review-level.js`), so the same change always gets the same level. The level and its reason are printed before the review starts. The highest match wins, and a sensitive path counts even when the Impact line says `none`:
+`auto` picks the level from the Impact section (of the change record, or of the PR body for a PR) and the diff (`skills/review-pr/scripts/review-level.js`), so the same change always gets the same level. The level and its reason are printed before the review starts. The highest match wins, and a sensitive path counts even when the Impact line says `none`. `none` followed by an explanation (`none (tests only)`, `none. Reason`) counts as `none`, unless the explanation holds a word such as `but`, `except` or `now`:
 
 | Level | When |
 | --- | --- |
 | `low` | Only docs, copy, assets or formatting |
 | `medium` | Anything else |
-| `high` | A new feature, an interface or dependency change, a function used in three or more other files, or more than 300 changed lines (docs, assets, tests, lockfiles and generated files not counted) |
-| `xhigh` | A migration, authentication, security or personal data, or a risk control |
+| `high` | A new feature, an interface or dependency change, a risk or privacy and security Impact line, a function used in three or more other files, or more than 300 changed lines (docs, assets, tests, lockfiles and generated files not counted) |
+| `xhigh` | A database Impact line, or a migration, security or privacy path in the diff |
 
 It never picks `max` or `ultra`. `WORK_ISSUE_REVIEW` in the repository's `.envrc` replaces the choice with `low`, `medium`, `high` or `xhigh`; `off` makes `work-issue` skip the review.
 

@@ -497,7 +497,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
    none
    ```
 
-   Every [bracketed] text is a placeholder: replace each one, never leave one in the file.
+   Every [bracketed] text is a placeholder: replace each one, never leave one in the file. When behaviour does not change, write exactly `none` on an Impact line, with no explanation, also for a change that only adds tests.
 
    **Write it for a human reviewer.** The record becomes the PR body as written, so make it readable from the start:
 

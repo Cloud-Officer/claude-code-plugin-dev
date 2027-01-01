@@ -391,6 +391,8 @@ function buildImplementPrompt(issue) {
     '   none',
     '   ```',
     '   Every [bracketed] text is a placeholder: replace each one, never leave one in the file.',
+    '   When behaviour does not change, write exactly `none` on an Impact line, with no explanation, also for a',
+    '   change that only adds tests.',
     '   Write it for a human reviewer: it becomes the PR body as written.',
     '   - One idea per bullet, at most two lines; anything longer becomes sub-bullets indented under the label.',
     '   - Chosen: one sentence, then one sub-bullet per part of the change; count or group long lists of names.',
