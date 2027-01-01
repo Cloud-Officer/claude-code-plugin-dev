@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
-const { stripHeredocs } = require('./lib/heredoc.js')
+const { openerAt, bodiesEnd } = require('./lib/heredoc.js')
 const { runHook, deny } = require('./lib/hook-io.js')
 const path = require('node:path')
 const os = require('node:os')
@@ -20,6 +20,7 @@ const NAME_COMMANDS = new Set(['for', 'select', 'read', 'mapfile', 'readarray', 
 
 function expansionEnd(src, start, close) {
   let quoted = false
+  const heredocs = []
 
   for (let i = start; i < src.length; i++) {
     const c = src[i]
@@ -32,6 +33,16 @@ function expansionEnd(src, start, close) {
       continue
     } else if (c === '"') {
       quoted = !quoted
+    } else if (close === ')' && !quoted && c === '#' && /[\s;&|(]/.test(src[i - 1])) {
+      const eol = src.indexOf('\n', i)
+      if (eol === -1) return -1
+      i = eol - 1
+    } else if (close === ')' && !quoted && c === '<' && src[i + 1] === '<') {
+      const opener = openerAt(src, i)
+      if (opener) heredocs.push(opener)
+      i += (opener?.length ?? 3) - 1
+    } else if (c === '\n' && !quoted && heredocs.length) {
+      i = bodiesEnd(src, i, heredocs)
     } else {
       if (c === "'" && !quoted) i = src.indexOf("'", i + 1)
       else if (c === '`') i = expansionEnd(src, i + 1, '`')
@@ -72,6 +83,7 @@ function parse(command, outer = null, statements = []) {
   let quote = null
   let before = null
   let isRedirectTarget = false
+  const heredocs = []
 
   const add = (text, quoted) => {
     word = word ?? []
@@ -100,7 +112,7 @@ function parse(command, outer = null, statements = []) {
     const redirect = quote ? null : REDIRECT.exec(command)
 
     if (expansion) {
-      if (expansion.body !== undefined) parse(stripHeredocs(expansion.body), scope, statements)
+      if (expansion.body !== undefined) parse(expansion.body, scope, statements)
       word = word ?? []
       word.push({ ...expansion, quoted: quote !== null })
       i += expansion.raw.length - 1
@@ -116,8 +128,10 @@ function parse(command, outer = null, statements = []) {
     } else if (redirect) {
       if (/^\d+$/.test(textOf(word ?? []))) word = null
       push()
-      isRedirectTarget = true
-      i += redirect[0].length - 1
+      const opener = openerAt(command, i)
+      if (opener) heredocs.push(opener)
+      isRedirectTarget = !opener
+      i += (opener?.length ?? redirect[0].length) - 1
     } else if (c === '#' && !word) {
       const eol = command.indexOf('\n', i)
       i = (eol === -1 ? command.length : eol) - 1
@@ -126,6 +140,7 @@ function parse(command, outer = null, statements = []) {
       i++
     } else if (c === ';' || c === '&' || c === '|' || c === '\n') {
       end(c)
+      if (c === '\n') i = bodiesEnd(command, i, heredocs)
     } else if (c === '(') {
       end(c)
       scope = { outer: scope }
@@ -318,15 +333,22 @@ function baseFolder(gitDir, changesFolder, cwd) {
   return realpath(path.resolve(cwd, text))
 }
 
+// With an unknown base folder, an absolute target names its own repository.
+function repoOfTarget(target) {
+  const root = /^(\/.*?)\/(?:\.claude\/worktrees|\.worktrees)\//.exec(textOf(target))?.[1]
+  return root && fs.existsSync(path.join(root, '.git')) ? { top: root, main: root } : null
+}
+
 function decide(input) {
   if (input?.tool_name !== 'Bash') return null
 
   const cwd = input.cwd || '/'
   const rootsOf = dir => (input.repoRoot ? { top: input.repoRoot, main: input.repoRoot } : repoRoots(dir))
-  const bad = worktreeAddTargets(stripHeredocs(String(input.tool_input?.command ?? '')), () => rootsOf(cwd).top)
-    .map(({ target, gitDir, changesFolder }) => {
+  const bad = worktreeAddTargets(String(input.tool_input?.command ?? ''), () => rootsOf(cwd).top)
+    .map(({ target: written, gitDir, changesFolder }) => {
+      const target = expandHome(written)
       const base = baseFolder(gitDir, changesFolder, cwd)
-      return { target: expandHome(target), base, roots: rootsOf(base ?? cwd) }
+      return { target, base, roots: (base === null && repoOfTarget(target)) || rootsOf(base ?? cwd) }
     })
     .filter(item => !isAllowed(item))
   if (!bad.length) return null

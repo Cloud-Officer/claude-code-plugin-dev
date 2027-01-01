@@ -264,10 +264,18 @@ test('skips comments and heredoc text', () => {
     "cat > notes.md <<'EOF'\ngit worktree add ../x\nEOF",
     'git commit -m "$(cat <<\'EOF\'\ngit worktree add ../x\nEOF\n)"',
     '# git worktree add ../x',
+    'git commit -m "$(cat <<\'EOF\'\nDon\'t run `git worktree add ../x` or "git worktree add ../y"\nEOF\n)"',
+    "# Don't forget the notes\ncat > notes.md <<'EOF'\ngit worktree add ../x\nEOF",
+    'cat <<-EOF\n\tgit worktree add ../x\n\tEOF',
+    'X=$(cat <<< word # it\'s fine\n)\ngit worktree add .claude/worktrees/x',
   ])
   allDenied([
     "# Don't touch the main checkout\ngit worktree add ../x",
     'git worktree add ../x#1',
+    "cat <<'EOF'\ntext\nEOF\ngit worktree add ../x",
+    'git commit -m "$(cat <<\'EOF\'\nDon\'t\nEOF\n)"; git worktree add ../x',
+    'X=$(cat <<\'EOF\'\nDon\'t\nEOF\ngit worktree add ../x\n)',
+    'cat <<< word\ngit worktree add ../x',
   ])
 })
 
@@ -304,6 +312,9 @@ test('recommends a relative path when the command changes folder', t => {
   assert.ok(reason.includes('from the root of the repository: ".claude/worktrees/<branch>"'))
   assert.ok(!reason.includes(workspace))
   assert.strictEqual(decideIn(workspace, 'cd app && git worktree add ".claude/worktrees/x" -b x'), null)
+  assert.strictEqual(decideIn(workspace, `cd app && git worktree add ${workspace}/app/.claude/worktrees/x`), null)
+  assert.ok(decideIn(workspace, `cd app && git worktree add ${workspace}/app/.claude/worktrees/../../../x`))
+  assert.ok(decideIn(workspace, `cd app && git worktree add ${workspace}/other/.claude/worktrees/x`))
 })
 
 test('accepts a repository whose .claude is a link', t => {
