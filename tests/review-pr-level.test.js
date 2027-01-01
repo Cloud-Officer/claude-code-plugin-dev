@@ -93,8 +93,20 @@ describe('review level', () => {
   })
 
   it('takes the highest match', () => {
-    const found = run({}, { 'a.js': 'x\n', 'yarn.lock': 'x\n' }, { title: 'Feat #1: x', body: impact({ 'Risk controls / safety': 'changes the dose check' }) })
-    assert.deepEqual([found.level, found.reasons], ['xhigh', ['the PR body states an impact on risk']])
+    const found = run({}, { 'a.js': 'x\n', 'yarn.lock': 'x\n' }, { title: 'Feat #1: x', body: impact({ 'Database / migration': 'new column' }) })
+    assert.deepEqual([found.level, found.reasons], ['xhigh', ['the PR body states an impact on database']])
+  })
+
+  it('is high, not xhigh, for a risk or privacy line alone', () => {
+    const risk = run({}, { 'a.js': 'x\n' }, { body: impact({ 'Risk controls / safety': 'The Composer checksum gate is now covered by tests; its code is unchanged.' }) })
+    assert.deepEqual([risk.level, risk.reasons], ['high', ['the PR body states an impact on risk']])
+    const pii = run({}, { 'a.js': 'y\n' }, { body: impact({ 'PII / ePHI / privacy / security': 'same access as the pages (signed-in users only)' }) })
+    assert.deepEqual([pii.level, pii.reasons], ['high', ['the PR body states an impact on pii']])
+  })
+
+  it('is medium for a contained change with an explained none', () => {
+    const body = impact({ 'Risk controls / safety': 'none (tests use temporary repositories and a stubbed gh)', 'PII / ePHI / privacy / security': 'none. The new job uses the read-only token scopes.' })
+    assert.equal(level({}, { 'a.js': 'x\n' }, { body }), 'medium')
   })
 
   it('follows WORK_ISSUE_REVIEW, ignores off, and refuses max, ultra and typos', () => {
@@ -150,7 +162,7 @@ describe('review level of a branch without a PR', () => {
   it('reads every record of a combined branch and refuses a missing one', () => {
     records['issue-2'] = impact()
     records['issue-3'] = impact({ 'Risk controls / safety': 'dose check' })
-    assert.equal(runBranch({ 'a.js': 'y\n' }, { issues: ['issue-2', 'issue-3'] }).level, 'xhigh')
+    assert.equal(runBranch({ 'a.js': 'y\n' }, { issues: ['issue-2', 'issue-3'] }).level, 'high')
     git('checkout', '-q', 'master')
     git('branch', '-q', '-D', 'issue-1')
     assert.throws(() => runBranch({ 'a.js': 'z\n' }, { issues: ['issue-2', 'issue-9'] }), /no change record for issue-9/)
@@ -162,6 +174,38 @@ describe('impact lines', () => {
     assert.deepEqual(impacts(impact({ 'Database / migration': 'None.', 'SOUP (dependencies)': '[none or what]' }) + '\n- **Risk:** yes'), [])
     assert.deepEqual(impacts('## Impact\n<!-- - **Risk controls:** x -->\n'), [])
     assert.deepEqual(impacts(null), [])
+  })
+
+  it('treats none followed by a separator and an explanation as none', () => {
+    for (const value of [
+      'none',
+      'None.',
+      'none (tests use temporary repositories and a stubbed gh)',
+      'none. The new job uses the read-only token scopes.',
+      'none. The existing rule against quoting personal data from Zendesk tickets still applies.',
+      'none: `oasdiff` is used only when already installed, never installed or listed.',
+      'none; a changed auth requirement is reported as a `SEC` finding.',
+      'none, tests only',
+      'none - tests only',
+      'none \u2014 tests only'
+    ]) assert.deepEqual(impacts(impact({ 'Risk controls / safety': value })), [], value)
+  })
+
+  it('still reports an impact behind the word none', () => {
+    for (const value of [
+      'none of the callers validate the token',
+      'none for users, but tokens are now logged',
+      'none, except that tokens are logged',
+      'none (but tokens are now logged)',
+      'none. Tokens are now logged.',
+      "none for npm; Rails YAML uses the host's ruby",
+      'none-blocking check added',
+      'nonempty tokens are logged'
+    ]) assert.deepEqual(impacts(impact({ 'Risk controls / safety': value })), ['risk'], value)
+  })
+
+  it('still reads a sub-bullet under an explained none', () => {
+    assert.deepEqual(impacts('## Impact\n- **Risk controls / safety:** none (see below)\n  - dose check removed\n'), ['risk'])
   })
 
   it('still reads an impact after a comment that is never closed', () => {

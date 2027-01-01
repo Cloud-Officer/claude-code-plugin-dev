@@ -12,7 +12,9 @@ const MAX_LINES = 300
 const MAX_CALLERS = 2
 const MAX_BUFFER = 256 * 1024 * 1024
 
-const IMPACT = { interfaces: 'high', soup: 'high', database: 'xhigh', risk: 'xhigh', pii: 'xhigh' }
+const IMPACT = { interfaces: 'high', soup: 'high', database: 'xhigh', risk: 'high', pii: 'high' }
+const NONE = /^none(?:\.?$|\s*[.,;:(]|\s+[-–—]+\s)/i
+const CONTRAST = /\b(?:but|except|however|although|though|unless|apart|aside|besides|yet|now)\b/i
 const MIGRATION = /(?:^|\/)(?:migrate|migrations?|Migrations)\/|(?:^|\/)(?:schema\.rb|structure\.sql)$|\.(?:sql|prisma)$/
 const SENSITIVE = new Set(['auth', 'authn', 'authz', 'authentication', 'authorization', 'oauth', 'oauth2', 'sso', 'saml', 'oidc', 'login', 'signin', 'sessions', 'password', 'passwords', 'credential', 'credentials', 'secret', 'secrets', 'crypto', 'encryption', 'permission', 'permissions', 'policies', 'security', 'acl', 'rbac', 'iam', 'mfa', 'totp', 'csrf', 'privacy', 'gdpr', 'hipaa', 'pii', 'phi', 'ephi'])
 const MANIFEST = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Gemfile(?:\.lock)?|.*\.gemspec|composer\.(?:json|lock)|requirements.*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?|go\.(?:mod|sum)|Cargo\.(?:toml|lock)|Podfile(?:\.lock)?|Package\.(?:swift|resolved)|pom\.xml|build\.gradle(?:\.kts)?|libs\.versions\.toml|.*\.csproj|packages\.lock\.json)$/
@@ -40,6 +42,7 @@ const isBranch = id => !isPr(id) && BRANCH.test(id) && !id.includes('..')
 const words = file => file.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/)
 const isTest = file => TEST_DIR.test(file) || TEST_FILE.test(path.posix.basename(file))
 const isManifest = file => MANIFEST.test(path.posix.basename(file))
+const isNone = value => NONE.test(value) && !CONTRAST.test(value)
 const isPassive = file => !isManifest(file) && !PROMPT.test(file) && !NOT_DOC.test(file) && (DOC.test(file) || ASSET.test(file) || COPY.test(file))
 
 function withoutComments(text) {
@@ -58,7 +61,7 @@ function impacts(body) {
     if (top) label = top[1].toLowerCase()
 
     const value = (top ? top[2] : line).replace(/^\s*[-*]\s+/, '').replace(/^\*\*[^*]+:\*\*\s*/, '').trim()
-    if (label in IMPACT && value && !/^none\.?$/i.test(value) && !/^\[.*\]$/.test(value)) found.push(label)
+    if (label in IMPACT && value && !isNone(value) && !/^\[.*\]$/.test(value)) found.push(label)
   }
 
   return [...new Set(found)]
