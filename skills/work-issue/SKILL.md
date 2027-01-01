@@ -589,7 +589,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
    **Targeted tests locally, full suite in CI.** Run the tests that cover the change and its callers. Run the full suite locally only when the repository has no CI tests, and then once. Run the linters once, and again only after a fix.
 
-   **Command form.** Every test or lint run takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"`, with at most `300` seconds for tests and lint and `900` for builds (Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker). Send file edits and test runs as separate Bash commands: the run guard refuses the whole command, so an edit sent with a refused run is lost too.
+   **Command form.** Every test or lint run takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"`, with at most `300` seconds for tests and lint and `900` for builds (Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker); leave `timeout` out only when neither `timeout` nor `gtimeout` is installed. Send file edits and test runs as separate Bash commands: the run guard refuses the whole command, so an edit sent with a refused run is lost too.
 
    **Test scope follows the diff.** List the changed source files (`git diff --name-only origin/$DEFAULT_BRANCH...HEAD` plus uncommitted work) and choose the tests from them, never from habit:
 

@@ -79,6 +79,7 @@ for (const [name, step] of [
     const form = step.match(/`(LOG=\$\(mktemp\); [^`]+)`/)?.[1]
     assert.equal(form, 'LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"')
     assert.match(step, /at most `300` seconds for tests and lint and `900` for builds/)
+    assert.match(step, /leave `timeout` out only when neither `timeout` nor `gtimeout` is installed/)
     assert.match(step, /Send file edits and test runs as separate Bash commands/)
 
     const filled = (command, limit) => form.replace('<command>', command).replace(' 300 ', ' ' + limit + ' ')
