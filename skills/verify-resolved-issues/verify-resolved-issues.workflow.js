@@ -35,7 +35,7 @@ const VERIFY_RULES = [
   '4. Cross-check the issue\'s claims against the current code:',
   '   - If the issue named functions/files, open them and confirm the described behaviour is implemented.',
   '   - If the PR added tests, locate them (grep the test dirs) and read them: name each test and what it',
-  '     asserts. You cannot run tests, linters or builds — your Bash is limited to read-only commands.',
+  '     asserts. Do not run tests, linters or builds, and use Bash only to read.',
   '   - If it was a regression bug, search for the old pattern that was supposed to be removed; if it is still',
   '     present, the fix did not take.',
   '5. Look for regressions tied to this fix in the commits that touched the same files after it merged',

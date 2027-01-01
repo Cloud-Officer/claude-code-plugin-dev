@@ -50,4 +50,23 @@ function heredocBodies(command) {
   return scan(command).bodies
 }
 
-module.exports = { stripHeredocs, heredocBodies }
+function openerAt(src, i) {
+  const re = /<<(-?)[ \t]*(?:'([^']+)'|"([^"]+)"|\\?([\w.-]+))/y
+  re.lastIndex = i
+  const m = re.exec(src)
+  return m && { strip: m[1] === '-', word: m[2] ?? m[3] ?? m[4], length: m[0].length }
+}
+
+function bodiesEnd(src, newline, pending) {
+  let at = newline
+  while (pending.length && at < src.length) {
+    const eol = src.indexOf('\n', at + 1)
+    const stop = eol === -1 ? src.length : eol
+    const line = src.slice(at + 1, stop)
+    if ((pending[0].strip ? line.replace(/^\t+/, '') : line) === pending[0].word) pending.shift()
+    at = stop
+  }
+  return at
+}
+
+module.exports = { stripHeredocs, heredocBodies, openerAt, bodiesEnd }
