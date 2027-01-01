@@ -1033,8 +1033,8 @@ key with the **Admin** role, or **App Manager** with Xcode Cloud access.
 
 Claude delegates to `context-researcher` on its own for questions about history, rationale, decisions, ownership or conventions; you can
 also ask for it by name. No agent writes: each `tools` list holds only read tools, `check-repo-consistency.js` fails
-the build if a write tool or an MCP wildcard is added, and the verifier guard hook limits the Bash of
-both verifiers to read commands. Its Atlassian grants use the bare `atlassian` server name, so a
+the build if a write tool or an MCP wildcard is added. They all have `Bash`, which only their instructions
+limit to read commands. The Atlassian grants of `context-researcher` use the bare `atlassian` server name, so a
 tenant-suffixed server such as `atlassian-companya` is not reachable from it; it falls back to the `jira` CLI there.
 
 ### Language Servers (LSPs)
@@ -1117,10 +1117,6 @@ Values are cached for 24 hours in `~/.cache/co-dev/compliance/` (the last cached
 ### Worktree guard hook
 
 The plugin also ships a `PreToolUse` hook on `Bash` (`hooks/worktree-guard.js`, needs `node`). It blocks `git worktree add` when the new worktree is not inside the repository under `.claude/worktrees/` or `.worktrees/`, so sessions cannot leave `<repo>-<branch>` folders next to the repo. Nested folders are accepted, and so are paths held in a variable assigned once earlier in the same command or built from `$(git rev-parse --show-toplevel)`. A value the hook cannot know, such as `$BRANCH`, is accepted only after one of the two folders, as in `.worktrees/$BRANCH`. The denial gives the full literal path to use instead, with each `/` of the branch name replaced by `-`.
-
-### Verifier guard hook
-
-A `PreToolUse` hook on `Bash`, `Write`, `Edit`, `NotebookEdit` and every MCP tool (`hooks/verifier-guard.js`, needs `node`) acts only inside the `co-dev:resolved-issue-verifier` agents that `verify-resolved-issues` spawns and the `co-dev:review-finding-verifier` agents that `review-pr` spawns, which read untrusted issue, PR and code text. It denies file writes, every MCP operation that is not a `get`, `list`, `search`, `fetch` or `*_read`, and every Bash command not on its read-only list: read subcommands of `git`, `gh` (`api` only as a GET without fields) and `jira`, and plain readers such as `cat`, `grep`, `rg`, `find`, `jq` and `sort` without their options that run programs or write files. Commands may be piped or joined, but redirects, `$(…)`, backticks, `$VAR`, subshells and variable prefixes are denied. Every other session and agent is unaffected.
 
 ### Run guard hook
 
