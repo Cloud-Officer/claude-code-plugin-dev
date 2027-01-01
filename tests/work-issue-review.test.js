@@ -4,6 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
+const { problems, runners } = require('../hooks/run-guard.js')
 
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8')
 const workIssue = read('skills', 'work-issue', 'SKILL.md')
@@ -68,6 +69,32 @@ test('review-pr refuses unsafe --apply combinations and never commits work it di
   assert.match(step, /only when `git status --porcelain` is empty there/)
   assert.match(step, /only when this run created it/)
   assert.match(step, /never by a rebase/)
+})
+
+for (const [name, step] of [
+  ['review-pr Step 8', between(reviewPr, '## Step 8 —', '## Step 8b')],
+  ['work-issue step 8', between(workIssue, '8. **Write and run unit tests**', '**Step 8b — Update the documentation**')]
+]) {
+  test(name + ' gives a run form and limits the run guard accepts', () => {
+    const form = step.match(/`(LOG=\$\(mktemp\); [^`]+)`/)?.[1]
+    assert.equal(form, 'LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"')
+    assert.match(step, /at most `300` seconds for tests and lint and `900` for builds/)
+    assert.match(step, /leave `timeout` out only when neither `timeout` nor `gtimeout` is installed/)
+    assert.match(step, /Send file edits and test runs as separate Bash commands/)
+
+    const filled = (command, limit) => form.replace('<command>', command).replace(' 300 ', ' ' + limit + ' ')
+    for (const [command, limit] of [['npm test', 300], ['linters', 300], ['./gradlew test', 900]]) {
+      assert.equal(runners(filled(command, limit)).length, 1, command)
+      assert.deepEqual(problems(filled(command, limit)).problems, [], command)
+    }
+    assert.match(problems(filled('npm test', 600)).problems.join(), /over the 300s maximum/)
+    assert.match(problems(filled('./gradlew test', 901)).problems.join(), /over the 900s maximum/)
+  })
+}
+
+test('fixing a branch without a PR points to the run form of Step 8', () => {
+  const rules = between(reviewPr, '## Reviewing a branch before its PR exists', '## Step 1 —')
+  assert.match(rules, /\*\*Fixing \(Step 8\)\.\*\*[^\n]*in the form Step 8 item 2 gives/)
 })
 
 test('auto never raises a level and the verifier checks ticket claims by their own rules', () => {

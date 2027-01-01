@@ -539,6 +539,7 @@ function buildImplementPrompt(issue) {
     '   - Every test, lint or build command has a hard limit and keeps its output:',
     '     `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"`',
     '     (up to 900 for builds: Gradle, xcodebuild, swift, cargo, Maven, Docker). Never pipe a run into `head`, `grep -m` or `grep -q`.',
+    '     Send file edits and test runs as separate Bash commands: a refused run cancels the whole command, edit included.',
     '     Read the saved log instead of running again; run again only after a file changed.',
     '     rc=124 or rc=137 means the limit killed it: never state a cause you did not check.',
     '   - Never run the full suite when the repository has CI tests. Run the linters once, and again only after a fix.',
