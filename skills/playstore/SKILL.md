@@ -156,13 +156,46 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    GROUP BY app_version
    ```
 
-5. **Crashed users per version** (Crashlytics Android table, through the `crashlytics` skill, same window; `error_type = 'FATAL'` because `is_fatal` is deprecated):
+5. **Crashed users per version** (Crashlytics Android table joined to the sessions table, through the `crashlytics` skill, same window; `error_type = 'FATAL'` because `is_fatal` is deprecated). Each fatal crash is tied to its session through `firebase_session_id`, so crashed users are counted as the same `instance_id` as step 4's users:
+
+   ```sql
+   WITH sessions AS (
+     SELECT DISTINCT session_id, instance_id
+     FROM `SESSIONS_TABLE`
+     WHERE (application.display_version = @new_version
+            AND event_timestamp >= @new_since
+            AND event_timestamp < TIMESTAMP_ADD(@new_since, INTERVAL @days DAY))
+        OR (application.display_version = @previous_version
+            AND event_timestamp >= @previous_since
+            AND event_timestamp < TIMESTAMP_ADD(@previous_since, INTERVAL @days DAY))
+   )
+   SELECT
+     c.application.display_version AS app_version,
+     COUNT(DISTINCT c.event_id) AS fatal_events,
+     COUNT(DISTINCT s.instance_id) AS crashed_users,
+     COUNT(DISTINCT IF(s.instance_id IS NULL, c.event_id, NULL)) AS unmatched_fatal_events,
+     (SELECT MIN(event_timestamp) FROM `PROJECT.DATASET.TABLE`) AS table_starts
+   FROM `PROJECT.DATASET.TABLE` AS c
+   LEFT JOIN sessions AS s ON s.session_id = c.firebase_session_id
+   WHERE c.error_type = 'FATAL'
+     AND ((c.application.display_version = @new_version
+           AND c.event_timestamp >= @new_since
+           AND c.event_timestamp < TIMESTAMP_ADD(@new_since, INTERVAL @days DAY))
+       OR (c.application.display_version = @previous_version
+           AND c.event_timestamp >= @previous_since
+           AND c.event_timestamp < TIMESTAMP_ADD(@previous_since, INTERVAL @days DAY)))
+   GROUP BY app_version
+   ```
+
+   A version with no row has zero crashed users and zero fatal events.
+
+   **Only when the user typed the user counts**, there is no sessions table to join. Run this query instead, use `crashed_installations` as the crashed users, and label it in the report as installations not tied to a session.
 
    ```sql
    SELECT
      application.display_version AS app_version,
-     COUNT(*) AS fatal_crashes,
-     COUNT(DISTINCT installation_uuid) AS crashed_users,
+     COUNT(DISTINCT event_id) AS fatal_events,
+     COUNT(DISTINCT installation_uuid) AS crashed_installations,
      (SELECT MIN(event_timestamp) FROM `PROJECT.DATASET.TABLE`) AS table_starts
    FROM `PROJECT.DATASET.TABLE`
    WHERE error_type = 'FATAL'
@@ -175,7 +208,6 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    GROUP BY app_version
    ```
 
-   A version with no row has zero crashed users.
 6. **Fatal issues only in the new version:**
 
    ```sql
@@ -197,18 +229,18 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    LIMIT 20
    ```
 
-7. **Compare.** Check that all four counts are whole numbers, that each version has users, and that crashed users do not exceed users; otherwise answer **HOLD** and show the counts. Then compute the one-sided two-proportion test with `jq`, never by hand, putting the four counts in place of `CN` (crashed users, new), `UN` (users, new), `CP` and `UP` (previous):
+7. **Compare.** Check that all four counts are whole numbers, that each version has users, and that crashed users do not exceed users; otherwise answer **HOLD** and show the counts. When `unmatched_fatal_events` / `fatal_events` is above the maximum unmatched share (5%) for either version, answer **HOLD**: too many crashes could not be tied to a user, and the sessions table can lag up to a day behind the crash table. Compute each share with `jq -n --argjson u UNMATCHED --argjson f FATAL '$u/$f'`. Skip this check for a version with no fatal event and for user counts the user typed. Then compute the one-sided two-proportion test with `jq`, never by hand, putting the four counts in place of `CN` (crashed users, new), `UN` (users, new), `CP` and `UP` (previous):
 
    ```bash
    jq -n --argjson cn CN --argjson un UN --argjson cp CP --argjson up UP '($cn/$un) as $pn | ($cp/$up) as $pp | (($cn+$cp)/($un+$up)) as $p | {new_share: $pn, previous_share: $pp, difference: ($pn-$pp), z: (if $p == 0 or $p == 1 then 0 else (($pn-$pp)/(($p*(1-$p)*(1/$un+1/$up))|sqrt)) end)}'
    ```
 
 8. **Verdict**, using the gate thresholds in the rules file, checked in this order:
-   1. **HOLD** when user counts are missing, the window is under a day or cut short, or either version has fewer users than the minimum.
+   1. **HOLD** when user counts are missing, the window is under a day or cut short, either version has fewer users than the minimum, or step 7 answered **HOLD** because the counts are inconsistent or the unmatched share is above its maximum.
    2. **HALT** when `z` reaches the significance value **and** `difference` is at least the minimum regression; also when the user reports that Play Console shows the new release above a bad-behaviour threshold.
    3. **HOLD** when a fatal issue seen only in the new version reaches the new-issue count in the rules file.
    4. **PROCEED** otherwise.
-9. **Report** the verdict first, then the four counts, the window (dates and `@days`), `z` and `difference`, the thresholds used, where the user counts came from, and the new-only fatal issues. Present the shares only as the comparison between the two versions, never as a crash rate.
+9. **Report** the verdict first, then the four counts, each version's fatal and unmatched fatal events, the window (dates and `@days`), `z` and `difference`, the thresholds used, where the user counts came from, and the new-only fatal issues. Present the shares only as the comparison between the two versions, never as a crash rate.
 10. **Play Console numbers.** Always end by listing Play's bad-behaviour thresholds from the rules file (user-perceived crash rate 1.09%, user-perceived ANR rate 0.47%, 8% per phone model) as values the user must check in Play Console → Android vitals for the new release. They are measured by Google per daily active user and are never computed from, or compared with, Crashlytics data.
 
 ## Important Rules
