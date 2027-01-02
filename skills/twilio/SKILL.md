@@ -71,8 +71,8 @@ curl -sS -w '\nHTTP %{http_code}\n' -u "${TWILIO_API_KEY:-$TWILIO_ACCOUNT_SID}:$
 filters go the same way with `-G`, which turns the fields into the query string.
 
 **Values.** Every value that is not free text is written as a single-quoted literal and must first match its pattern
-below, whether it came from the user or from an API response. A value that does not match is **rejected, not cleaned
-up**: report it and do not build the call.
+below, whether it came from the user or from an API response. A value that does not match, or a value of any kind with
+no row in the table, is **rejected, not cleaned up**: report it and do not build the call.
 
 | Value                          | Pattern                                                               | Example                                 |
 |--------------------------------|-----------------------------------------------------------------------|-----------------------------------------|
@@ -85,7 +85,17 @@ up**: report it and do not build the call.
 | Integer                        | `^[0-9]{1,9}$`                                                        | `50`                                    |
 | HTTPS URL (webhook, media)     | `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+=&?,:@-]*)?$` | `https://example.com/sms`               |
 | Name or label (`FriendlyName`) | `^[A-Za-z0-9 ._,:@+()#-]{1,64}$`                                      | `Support line`                          |
+| Email address (Verify `To`)    | `^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`                    | `jane@example.com`                      |
+| Verification code              | `^[0-9]{4,10}$`                                                       | `123456`                                |
+| Amount (`TriggerValue`)        | `^\+?[0-9]{1,9}(\.[0-9]{1,6})?$`                                      | `50.25`, `+10`                          |
+| Duration (`Timers.*`)          | `^P[0-9DTHMS]{2,20}$`                                                 | `PT1H`                                  |
+| Number search (`Contains`)     | `^[A-Za-z0-9*]{2,16}$`                                                | `514*****55`                            |
+| File path                      | `^[A-Za-z0-9._/-]{1,200}$`                                            | `secrets/twilio-key.txt`                |
 | Enum                           | one of the values the endpoint tables list                            | `sms`, `completed`                      |
+
+An area code is an integer, a boolean is the enum `true` or `false`, and a next-page link is checked as an HTTPS URL. A
+region, `UniqueName`, `Identity`, `Author`, alphanumeric sender, event type, locale or comma-separated `Fields` list
+uses the name pattern. A JSON `ContentVariables` is free text.
 
 **Free text** — a message `Body`, TwiML, a Conversations message, a friendly name that fails the name pattern — never
 goes on the command line. It travels on stdin from a quoted heredoc through `awk`, which drops the newline the heredoc
@@ -277,8 +287,6 @@ business details: read their status here, but send the user to the Console to su
 | POST   | `/v2/Services/<VA sid>/VerificationCheck`      | W      | Check a code: `To` or `VerificationSid`, and `Code`. A wrong code counts as an attempt (five per verification)                |
 | GET    | `/v2/Services/<VA sid>/RateLimits`             | R      | Custom rate limits on the service                                                                                             |
 
-An email address used as a Verify `To` must match `^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`.
-
 ### Lookup — `twilio_lookups_v2.json`
 
 | Method | Path                                        | Access | Purpose / key fields                                                                                                                                                                                              |
@@ -370,8 +378,6 @@ curl -sS -w '\nHTTP %{http_code}\n' -u "${TWILIO_API_KEY:-$TWILIO_ACCOUNT_SID}:$
 curl -sS -w '\nHTTP %{http_code}\n' -u "${TWILIO_API_KEY:-$TWILIO_ACCOUNT_SID}:${TWILIO_API_SECRET:-$TWILIO_AUTH_TOKEN}" --data-urlencode 'To=+15551234567' --data-urlencode 'Code=123456' "https://verify.twilio.com/v2/Services/VA0123456789abcdef0123456789abcdef/VerificationCheck" | jq '{status, valid}'
 ```
 
-A verification code matches `^[0-9]{4,10}$`.
-
 **Spend last month by category:**
 
 ```bash
@@ -426,8 +432,10 @@ Resolve a `$ref` from the same file with `jq '.components.schemas["<name>"]'`. T
   another sender. For marketing texts, ask the user to confirm the recipients opted in. Do not place calls or send
   texts to numbers the user has not given you or that did not come from their own account data.
 - **Creating an API key or subaccount** returns a secret or auth token once. Do not print it into the conversation
-  unless the user asks; offer to save it to a file the user names (`jq -r '.secret' > <file>`, or `.auth_token` for a
-  subaccount) and report only the path, the SID and the friendly name.
+  unless the user asks; offer to save it to a file the user names (`jq -r '.secret' > '<file>'`, or `.auth_token` for a
+  subaccount) and report only the path, the SID and the friendly name. Before creating the key or subaccount, settle
+  the file: its path must match the file path pattern; reject anything else and ask for another path, because a key's
+  secret cannot be fetched again.
 - Never widen a write beyond what the user asked (no "while I'm here" updates), never retry a send that returned an
   ambiguous error without first listing recent messages or calls to the same number to see whether it went out, and
   never loop a write when a single call can do it.
