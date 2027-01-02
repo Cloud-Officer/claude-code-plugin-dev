@@ -513,7 +513,7 @@ Steps 4 and 5 are gated by Issue Type (detected above) — the gating note on ea
 
 7. **Implement the changes** (all types)
    - Build the design in the change record (step 6d), for every type
-   - **Before changing behaviour reported as a bug,** write the key line to a `mktemp` file with the Write tool, run `git log -S "$(cat <file>)"` on the code involved (never paste source text into the command) and read the commit that introduced it. When that behaviour was deliberate, ask the user with `AskUserQuestion` before changing it; in a batch, return `success:false` with `needs_input`
+   - **Before changing behaviour reported as a bug,** write the key line to a `mktemp` file with the Write tool, run `git log -S "$(cat -- "<file>")"` on the code involved (never paste source text into the command) and read the commit that introduced it. When that behaviour was deliberate, ask the user with `AskUserQuestion` before changing it; in a batch, return `success:false` with `needs_input`
    - **When the code must depart from the recorded design:** a minor, easy-to-undo change goes under **Differences from plan** and **AI calls**, and you carry on. A change of approach, or one that turns an Impact line from `none` into something, goes back to step 6c: update the record, and ask when it needs a human decision
    - If Figma design context was extracted in step 2, use it to match the design (spacing, colors, typography, component structure)
    - Writing Swift: follow the numbered rules in `${CLAUDE_PLUGIN_ROOT}/skills/xcode/references/swift-concurrency.md` (async, actors, tasks) and `swiftui.md` (SwiftUI views); cite a rule number under **AI calls** when a choice follows one

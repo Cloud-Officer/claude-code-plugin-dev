@@ -12,8 +12,8 @@ const { buildImplementPrompt } = loadHelpers(
   { defaultBranch: 'master', testRules: '', proofBuild: '', proofGuide: '', swiftRulesDir: '' },
 )
 
-const HISTORY_CHECK = 'write the key line to a `mktemp` file with the Write tool, run `git log -S "$(cat <file>)"` on the code involved (never paste source text into the command)'
-const PASTED_LINE = /git log -S (?!"\$\(cat <file>\)")/
+const HISTORY_CHECK = 'write the key line to a `mktemp` file with the Write tool, run `git log -S "$(cat -- "<file>")"` on the code involved (never paste source text into the command)'
+const PASTED_LINE = /git log -S (?!"\$\(cat -- "<file>"\)")/
 
 const squash = text => text.replace(/\s+/g, ' ').trim()
 

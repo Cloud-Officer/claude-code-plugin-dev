@@ -428,7 +428,7 @@ function buildImplementPrompt(issue) {
     '   Build the design in the change record, for every type. For a Bug, write a regression test that FAILS before',
     '   the fix and PASSES after; confirm both.',
     '   Before changing behaviour reported as a bug, write the key line to a `mktemp` file with the Write tool, run',
-    '   `git log -S "$(cat <file>)"` on the code involved (never paste source text into the command) and read the',
+    '   `git log -S "$(cat -- "<file>")"` on the code involved (never paste source text into the command) and read the',
     '   commit that introduced it. When that behaviour was deliberate, do not change it: do not commit, and return',
     '   `success:false` with `needs_input` asking whether to change it anyway.',
     '   When the code must depart from the recorded design: a minor, easy-to-undo change goes under Differences from',
