@@ -145,11 +145,13 @@ test('fences the organization context between two tags with an id the file canno
 
 test('three organizations with the longest names stay within the total', () => {
   const owners = ['a', 'b', 'c'].map(c => c.repeat(39))
-  const { tmp, remotes } = workspace(Object.fromEntries(owners.map((o, i) => ['repo-' + i, 'git@github.com:' + o + '/repo-' + i + '.git'])))
-  const out = hook.buildContext(tmp, makeDeps({ remotes, org: Object.fromEntries(owners.map(o => [o, 'x'.repeat(50000)])) }))
+  for (const folder of ['n', 'nn', 'nnn']) {
+    const { tmp, remotes } = workspace(Object.fromEntries(owners.map((o, i) => [folder + '/repo-' + i, 'git@github.com:' + o + '/repo-' + i + '.git'])))
+    const out = hook.buildContext(path.join(tmp, folder), makeDeps({ remotes, org: Object.fromEntries(owners.map(o => [o, 'x'.repeat(50000)])) }))
 
-  assert.strictEqual(out.match(/^<\/organization-context-[0-9a-f]{16}>$/gm)?.length, 3)
-  assert.ok(out.length <= 9500, 'got ' + out.length)
+    assert.strictEqual(out.match(/^<\/organization-context-[0-9a-f]{16}>$/gm)?.length, 3)
+    assert.ok(out.length <= 9500, 'got ' + out.length)
+  }
 })
 
 test('CO_PRIVATE_DIR adds the repos cloned there', () => {

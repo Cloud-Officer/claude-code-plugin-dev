@@ -174,7 +174,7 @@ function buildContext(cwd, deps = defaults()) {
   }
 
   const orgTexts = ws.orgs.map(owner => ({ owner, text: orgContext(owner, deps) })).filter(o => o.text)
-  const fixed = out.join('\n').length + tail.join('\n').length
+  const fixed = out.join('\n').length + tail.join('\n').length + 2
   const share = orgTexts.length ? Math.floor((MAX_TOTAL - fixed) / orgTexts.length) - 500 : 0
   const tag = 'organization-context-' + crypto.randomBytes(8).toString('hex')
   for (const { owner, text } of orgTexts) {
