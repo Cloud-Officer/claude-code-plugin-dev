@@ -136,9 +136,11 @@ The gate prints JSON: `files` lists staged paths whose name is sensitive (`.env`
 
 On a hit, unstage nothing on your own: stop, show the findings as the gate printed them, and ask the user with `AskUserQuestion`, once per run for all findings, which of these to do:
 
-- **Remove** — take the file out of the commit (`git rm --cached -- <file>`), or delete the value from the line and stage the file again.
-- **Add to `.gitignore`** — append the path to `.gitignore`, `git rm --cached -- <file>`, and stage `.gitignore`.
+- **Remove** — take the file out of the commit (`git rm --cached -- '<file>'`), or delete the value from the line and stage the file again.
+- **Add to `.gitignore`** — append the path to `.gitignore` (`printf '\n%s\n' '<file>' >> .gitignore`), `git rm --cached -- '<file>'`, and stage `.gitignore`.
 - **Proceed** — commit as staged. Ask for a one-line reason; it is never written into the commit message or the PR body, only into this run's final report.
+
+The path is always passed as a single-quoted literal, in these commands and when staging the file again, with each embedded single quote written as `'\''`: a file name can hold characters the shell would run.
 
 After **Remove** or **Add to `.gitignore`**, run the gate again and commit once it exits 0. After **Proceed**, commit, and do not ask again in Step 4 about the findings the user let through.
 
