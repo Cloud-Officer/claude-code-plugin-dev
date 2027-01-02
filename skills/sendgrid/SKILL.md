@@ -754,8 +754,9 @@ only (see the clause at the top).
   the list, including the machine running this session, and confirm the user's current public IP is in the request.
   Before removing an entry, check it is not the only one covering the current IP.
 - **Creating an API key** returns the secret once. Do not print it into the conversation unless the user asks; offer
-  to save the response's `api_key` to a file the user names (`jq -r '.api_key' > <file>`) and report only the path,
-  the name and the scopes.
+  to save the response's `api_key` to a file the user names (`jq -r '.api_key' > '<file>'`) and report only the path,
+  the name and the scopes. Before creating the key, settle the file: its path must match `^[A-Za-z0-9._/-]+$`; reject
+  anything else and ask for another path, because the secret cannot be fetched again.
 - **S — sends** (`mail/send` without sandbox mode, a single send scheduled or given `send_at`, the marketing test send,
   removing a pause or cancel from a scheduled batch): show the `from` address, subject or template ID and version, the
   recipient count with the first few recipients (or the list/segment names and contact counts), the unsubscribe group,

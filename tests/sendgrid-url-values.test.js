@@ -22,6 +22,30 @@ const buildUrl = (value) => {
   return `https://api.sendgrid.com/v3/suppression/bounces/${encodeURIComponent(value)}`
 }
 
+describe('sendgrid one-time API key file', () => {
+  const safety = skill.split('## Safety Rules\n')[1]
+  const keyRule = safety.split('\n- ').find((p) => p.startsWith('**Creating an API key**')).replace(/\s+/g, ' ')
+  const pattern = () => new RegExp(codeSpans(keyRule).find((span) => span.startsWith('^')))
+
+  it('quotes the file name in the redirect', () => {
+    assert.ok(keyRule.includes("`jq -r '.api_key' > '<file>'`"))
+    assert.doesNotMatch(skill, /> <file>/)
+  })
+
+  it('checks the path before the key is created', () => {
+    const check = keyRule.split(/(?<=\.) (?=[A-Z])/).find((s) => s.includes('must match'))
+    assert.ok(check, 'no check on the file path')
+    assert.match(check, /^Before creating the key/)
+    assert.ok(check.includes('`^[A-Za-z0-9._/-]+$`'))
+    assert.match(check, /reject anything else/)
+  })
+
+  it('accepts plain paths and refuses names that lose the secret or run as a command', () => {
+    for (const good of ['key.txt', 'secrets/sendgrid-key_1.txt', '/tmp/key', '.key']) assert.match(good, pattern())
+    for (const bad of ['', 'sendgrid key.txt', 'a;id', '$(id)', '`id`', "a'b", 'a"b', 'a\nb', '~/key', 'a>b', 'a|b']) assert.doesNotMatch(bad, pattern(), JSON.stringify(bad))
+  })
+})
+
 describe('sendgrid path and query values', () => {
   it('Request Conventions states the encoding and rejection rule', () => {
     assert.ok(rule, 'Request Conventions has no **Path and query values.** paragraph')
