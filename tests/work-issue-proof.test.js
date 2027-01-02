@@ -164,9 +164,82 @@ test('the CLI prints JSON and exits 1 with a message on bad input', () => {
   assert.strictEqual(ok.status, 0)
   assert.deepStrictEqual(JSON.parse(ok.stdout), { email: 'qa+free@example.com' })
 
-  const bad = spawnSync('node', [script, 'rewrite', 'javascript:alert(1)'], { encoding: 'utf8', env: { ...process.env, PROOF_LINK_REWRITE: '' } })
+  const bad = spawnSync('node', [script, 'rewrite', '--platform', 'web'], { input: 'javascript:alert(1)\n', encoding: 'utf8', env: { ...process.env, PROOF_LINK_REWRITE: '' } })
   assert.strictEqual(bad.status, 1)
   assert.match(bad.stderr, /^proof: /)
+})
+
+const SCRIPT = path.join(__dirname, '..', 'skills', 'work-issue', 'scripts', 'proof.js')
+const NASTY = "https://app.example.com/login?t=a&b=$(id);c=`id`|d'e"
+
+test('rewrite takes the link on stdin only and needs a platform', () => {
+  const env = { ...process.env, PROOF_LINK_REWRITE: '', PROOF_LINK_REWRITE_WEB: 'https://app.example.com/=>http://localhost:3000/' }
+  const cli = (args, input) => spawnSync(process.execPath, [SCRIPT, 'rewrite', ...args], { input, encoding: 'utf8', env })
+  const ok = cli(['--platform', 'web'], 'https://app.example.com/login?t=a&b=$(id);c|d\n')
+  assert.strictEqual(ok.status, 0, ok.stderr)
+  assert.deepStrictEqual(JSON.parse(ok.stdout), { link: 'http://localhost:3000/login?t=a&b=$(id);c|d' })
+
+  for (const [args, input, message] of [
+    [['https://app.example.com/x', '--platform', 'web'], 'https://app.example.com/x', /on stdin, never as an argument/],
+    [['--platform', 'web', 'https://app.example.com/x'], '', /on stdin, never as an argument/],
+    [[], 'https://app.example.com/x', /needs --platform/],
+    [['--platform'], 'https://app.example.com/x', /needs --platform/],
+    [['--platform', 'tv'], 'https://app.example.com/x', /--platform must be/],
+    [['--platform', 'web'], '', /cannot have/],
+    [['--platform', 'web'], 'https://app.example.com/x\nhttps://app.example.com/y\n', /cannot have/],
+  ]) {
+    const out = cli(args, input)
+    assert.strictEqual(out.status, 1, JSON.stringify(args))
+    assert.match(out.stderr, message)
+    assert.strictEqual(out.stdout, '')
+  }
+})
+
+test('rewrite opens the rewritten link on the simulator from the CLI', () => {
+  const dir = tmp()
+  const seen = path.join(dir, 'args')
+  fs.writeFileSync(path.join(dir, 'xcrun'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$SEEN"\n', { mode: 0o755 })
+  const env = { ...process.env, PATH: dir + path.delimiter + process.env.PATH, SEEN: seen, PROOF_LINK_REWRITE_IOS: 'https://app.example.com/=>myapp-rc://' }
+  const out = spawnSync(process.execPath, [SCRIPT, 'rewrite', '--platform', 'ios'], { input: 'https://app.example.com/login?t=a&b=$(id)\n', encoding: 'utf8', env })
+  assert.strictEqual(out.status, 0, out.stderr)
+  assert.deepStrictEqual(JSON.parse(out.stdout), { opened: true })
+  assert.deepStrictEqual(fs.readFileSync(seen, 'utf8').trim().split('\n'), ['simctl', 'openurl', 'booted', 'myapp-rc://login?t=a&b=$(id)'])
+  fs.rmSync(dir, { recursive: true })
+})
+
+test('openLink passes an argument array and quotes only for the Android device shell', () => {
+  const calls = []
+  const run = (bin, args, options) => { calls.push([bin, args, options.shell]); return { status: 0, stdout: 'Status: ok', stderr: '' } }
+  assert.deepStrictEqual(proof.openLink(NASTY, 'ios', { run }), { opened: true })
+  assert.deepStrictEqual(calls.pop(), ['xcrun', ['simctl', 'openurl', 'booted', NASTY], undefined])
+
+  assert.deepStrictEqual(proof.openLink(NASTY, 'android', { run }), { opened: true })
+  const [bin, args, shell] = calls.pop()
+  assert.deepStrictEqual([bin, args.slice(0, -1), shell], ['adb', ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d'], undefined])
+  const device = spawnSync('sh', ['-c', 'am() { printf "%s\\n" "$@"; }; ' + args.slice(1).join(' ')], { encoding: 'utf8' })
+  assert.deepStrictEqual(device.stdout.trim().split('\n'), ['start', '-W', '-a', 'android.intent.action.VIEW', '-d', NASTY])
+
+  assert.deepStrictEqual(proof.openLink(NASTY, 'web', { run }), { link: NASTY })
+  assert.strictEqual(calls.length, 0)
+})
+
+test('openLink reports a failed open without repeating the link', () => {
+  const failed = (platform, result, message) => assert.throws(() => proof.openLink(NASTY, platform, { run: () => result }), error => {
+    assert.match(error.message, message)
+    assert.strictEqual(error.userFacing, true)
+    assert.ok(!error.message.includes('example.com'))
+    return true
+  })
+  failed('ios', { status: 1, stdout: '', stderr: 'No devices are booted. ' + NASTY }, /xcrun could not open the link/)
+  failed('ios', { status: null, error: new Error('ENOENT') }, /xcrun could not open the link/)
+  failed('android', { status: 0, stdout: 'Starting: Intent { }\nError: Activity not started, unable to resolve Intent', stderr: '' }, /adb could not open the link/)
+  failed('android', { status: 0, stdout: '', stderr: 'Error: Activity not started' }, /adb could not open the link/)
+})
+
+test('the login step sends the link through a quoted heredoc and opens nothing itself', () => {
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'skills', 'work-issue', 'SKILL.md'), 'utf8')
+  assert.match(skill, /proof\.js" rewrite --platform <ios\|android\|web> <<'LINK_EOF'\n\s*<link>\n\s*LINK_EOF\n/)
+  assert.doesNotMatch(skill, /rewrite <link>|simctl openurl|am start/)
 })
 
 const INNODEM = {

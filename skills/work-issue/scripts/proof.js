@@ -552,6 +552,19 @@ function rewrite(env, link, platform) {
   return out
 }
 
+function openLink(link, platform, { run = spawnSync } = {}) {
+  if (platform === 'web') return { link }
+  const quoted = "'" + link.replace(/'/g, "'\\''") + "'"
+  const [bin, args] = platform === 'ios'
+    ? ['xcrun', ['simctl', 'openurl', 'booted', link]]
+    : ['adb', ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', quoted]]
+  const out = run(bin, args, { encoding: 'utf8', timeout: 60000 })
+  // `adb shell` always exits 0 on devices older than Android 7.
+  const refused = /^Error:/m.test((out.stdout ?? '') + '\n' + (out.stderr ?? ''))
+  if (out.status !== 0 || refused) fail(bin + ' could not open the link (is the ' + (platform === 'ios' ? 'simulator' : 'emulator') + ' running with the app installed?)')
+  return { opened: true }
+}
+
 function lockDir(env) {
   const cache = env.XDG_CACHE_HOME || path.join(env.HOME || os.homedir(), '.cache')
   return path.join(cache, 'co-dev', 'proof-locks')
@@ -1085,7 +1098,11 @@ async function main(argv, rawEnv = process.env) {
     case 'account': return { email: account(env, f._[0]) }
     case 'capture-web': return captureWeb(rawEnv, { profile: f.profile === true ? undefined : f.profile, plan: f.account, out: f.out, width: f.width, signInPath: f['sign-in'], session: f.session === true ? undefined : f.session, shots: f._ })
     case 'extract': return extract(env, readStdin(), { to: f.to, since: f.since }) ?? { code: null, link: null }
-    case 'rewrite': return { link: rewrite(env, f._[0], f.platform === true ? undefined : f.platform) }
+    case 'rewrite': {
+      if (f._.length) fail('rewrite reads the link on stdin, never as an argument')
+      if (f.platform === undefined || f.platform === true) fail('rewrite needs --platform ios, android or web')
+      return openLink(rewrite(env, fs.readFileSync(0, 'utf8').trim(), f.platform), f.platform)
+    }
     case 'lock': {
       const email = account(env, f.plan)
       if (f._[0] === 'release') {
@@ -1130,7 +1147,7 @@ async function main(argv, rawEnv = process.env) {
       if (f._[0] === 'run') return runFlow(process.cwd(), { name: f._[1], ref: f.ref === true ? undefined : f.ref, timeout: f.timeout, args: f._.slice(2) })
       return fail('usage: proof.js flow list [--ref <ref>] | flow run <name> [--ref <ref>] [--timeout <s>] [args...]')
     }
-    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker warm [--retry] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite <link> | lock acquire|release --plan <plan> | device acquire|release --branch <branch> | changed --sha <sha> --head <sha> | line --backend --device --plans --sha --head [--link] [--checked] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
+    default: return fail('usage: proof.js [--profile <name>] config | secret <account> password|otp [--into ios-pasteboard] | broker warm [--retry] | broker stop | account <plan> | capture-web --account <plan> --out <dir> [--sign-in <path>] [--width <px>] [--session <file>] <name>=<path>[#<url-encoded script>] | @<branch> ... | extract --to <email> --since <iso> < messages.json | rewrite --platform ios|android|web < link.txt | lock acquire|release --plan <plan> | device acquire|release --branch <branch> | changed --sha <sha> --head <sha> | line --backend --device --plans --sha --head [--link] [--checked] | check [--file <md>] [--no-ui] < pr-body.md | shrink <png>... | publish-github --issue <n> --sha <sha> <file>... | publish-jira --key <KEY> <file>... | artifact keep|install ... | flow list|run ...')
   }
 }
 
@@ -1143,4 +1160,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, acquire, release, lockPath, takeDevice, releaseDevice, DEVICE_WAIT_S, changedSince, proofLine, publishGithub, publishJira, shrink, flags, main }
+module.exports = { parsePrerequisites, keepArtifact, installArtifact, listFlows, runFlow, checkProof, visualProofSection, NONE_CODES, config, scoped, forbidden, secret, secretValue, parseShots, chromePath, chromeArgs, signIn, captureWeb, brokered, serveBroker, warmBroker, opFailure, runAsync, brokerSocket, brokerOn, secretRefs, seedRef, injectAll, totp, ask, toIosPasteboard, parseAccounts, account, extract, rewrite, openLink, acquire, release, lockPath, takeDevice, releaseDevice, DEVICE_WAIT_S, changedSince, proofLine, publishGithub, publishJira, shrink, flags, main }

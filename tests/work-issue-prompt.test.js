@@ -12,6 +12,9 @@ const { buildImplementPrompt } = loadHelpers(
   { defaultBranch: 'master', testRules: '', proofBuild: '', proofGuide: '', swiftRulesDir: '' },
 )
 
+const HISTORY_CHECK = 'write the key line to a `mktemp` file with the Write tool, run `git log -S "$(cat -- "<file>")"` on the code involved (never paste source text into the command)'
+const PASTED_LINE = /git log -S (?!"\$\(cat -- "<file>"\)")/
+
 const squash = text => text.replace(/\s+/g, ' ').trim()
 
 function workflowAuthorsBlock(skill) {
@@ -84,9 +87,10 @@ for (const issue of [{ tracker: 'github', ref: '42' }, { tracker: 'jira', ref: '
 
   test('implement prompt checks why reported behaviour exists before changing it (' + issue.tracker + ')', () => {
     const prompt = squash(buildImplementPrompt(issue))
-    const check = prompt.indexOf("run `git log -S '<key line>'`")
+    const check = prompt.indexOf(HISTORY_CHECK)
     assert.ok(check >= 0)
-    assert.ok(prompt.slice(check, check + 400).includes('`success:false` with `needs_input`'))
+    assert.doesNotMatch(prompt, PASTED_LINE)
+    assert.ok(prompt.slice(check, check + 500).includes('`success:false` with `needs_input`'))
   })
 
   test('implement prompt stops after three cascading fixes and asks (' + issue.tracker + ')', () => {
@@ -121,10 +125,11 @@ test('sequential work-issue carries the stale-pass, revert, cause-label, intenti
   }
   assert.ok(doc.includes('`Root cause (Proven|Inferred|Unknown): <cause>; revert check: <result>`'))
   assert.ok(doc.includes('a revert check that sees it fail again with only the fix reverted, and a `Root cause (Proven|Inferred|Unknown):` line'))
-  const intent = doc.indexOf("run `git log -S '<key line>'`")
+  const intent = doc.indexOf(HISTORY_CHECK)
   assert.ok(intent >= 0)
-  assert.ok(doc.slice(intent, intent + 300).includes('ask the user with `AskUserQuestion`'))
-  assert.ok(doc.slice(intent, intent + 350).includes('`needs_input`'))
+  assert.doesNotMatch(doc, PASTED_LINE)
+  assert.ok(doc.slice(intent, intent + 400).includes('ask the user with `AskUserQuestion`'))
+  assert.ok(doc.slice(intent, intent + 450).includes('`needs_input`'))
   const strikes = doc.indexOf('**Three strikes.**')
   assert.ok(strikes > doc.indexOf('## No-progress checks'))
   assert.ok(doc.slice(strikes, strikes + 400).includes('ask the user with `AskUserQuestion`'))
