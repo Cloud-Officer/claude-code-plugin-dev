@@ -33,6 +33,15 @@ describe('verifier agents', () => {
     })
   }
 
+  it('the finding verifier single-quotes every path and pattern it puts in a command', () => {
+    const text = read('agents', 'review-finding-verifier.md').replace(/\s+/g, ' ')
+    assert.ok(text.includes("`git show '<commit>:<path>'`"))
+    assert.ok(text.includes("`git grep -F -e '<pattern>' <commit>`"))
+    assert.match(text, /every value taken from the candidates or the repository inside single quotes/)
+    assert.ok(text.includes("each embedded single quote written as `'\\''`"))
+    assert.doesNotMatch(text, /git show "?<commit>|git grep "?<pattern>/)
+  })
+
   it('the verify-resolved-issues workflow spawns the read-only verifier agent', () => {
     const script = read('skills', 'verify-resolved-issues', 'verify-resolved-issues.workflow.js')
     assert.match(script, /const VERIFIER_AGENT = 'co-dev:resolved-issue-verifier'/)
