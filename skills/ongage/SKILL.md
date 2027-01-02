@@ -45,6 +45,13 @@ query string, then the route. One place avoids silently acting on the wrong list
 action is account-wide or the user explicitly wants the default list. Write the resolved list ID into the URL as a
 literal number; when the user names no list and `ONGAGE_LIST_ID` is unset, run `GET /api/lists` and ask which one.
 
+**Path and query values.** Every value placed in a URL path or query string (an email address, field name, field value,
+date or ID, whether it came from the user or from an API response) is percent-encoded first, leaving only letters,
+digits, `-`, `_`, `.`, `~` and `%XX`: `jane+news@example.com` becomes `jane%2Bnews%40example.com`. An ID must be digits
+only (`^[0-9]+$`); the one exception is `<contact_id>`, a string such as `5aae312578464ae01f8b4567`, which must be
+letters and digits only (`^[A-Za-z0-9]+$`). Reject any other ID rather than cleaning it up: report it and do not build
+the call.
+
 **Every call** sends the key header and JSON:
 
 ```bash
