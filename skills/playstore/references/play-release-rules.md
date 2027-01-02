@@ -77,6 +77,7 @@ These are this skill's own values, not Google's. Print them with every verdict.
 | Value | Setting |
 | --- | --- |
 | Minimum users per version | 1000 |
+| Maximum unmatched share | 5% of a version's fatal events with no matching session |
 | Test | one-sided two-proportion z-test on crashed users over users, new against previous version |
 | Significance | z >= 1.645 (alpha 0.05, one-sided) |
 | Minimum regression | 0.1 percentage point (0.001) of users crashed |

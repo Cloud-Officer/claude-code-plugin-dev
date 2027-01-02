@@ -70,6 +70,7 @@ describe('playstore listing field limits', () => {
 describe('playstore staged-rollout gate', () => {
   const gate = workflow('Staged-rollout gate')
   const text = flat(gate)
+  const crashedUsers = gate.slice(gate.indexOf('5. **Crashed users per version**'), gate.indexOf('6. **Fatal issues only in the new version:**'))
 
   it('answers exactly PROCEED, HOLD or HALT', () => {
     const verdicts = [...gate.matchAll(/^- \*\*([A-Z]+)\*\* — /gm)].map((m) => m[1])
@@ -97,11 +98,52 @@ describe('playstore staged-rollout gate', () => {
 
   it('binds every user-supplied value as a query parameter', () => {
     const sql = [...gate.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1])
-    assert.equal(sql.length, 4)
+    assert.equal(sql.length, 5)
     for (const query of sql) {
       assert.doesNotMatch(query, /'\d|"\d/, 'a version or date is written into the SQL')
       assert.match(query, /@new_version/)
     }
+  })
+
+  it('counts crashed users in the sessions identity space over the same equal-age windows', () => {
+    const query = flat(crashedUsers.match(/```sql\n([\s\S]*?)```/)[1])
+    assert.match(query, /COUNT\(DISTINCT s\.instance_id\) AS crashed_users/)
+    assert.match(query, /LEFT JOIN sessions AS s ON s\.session_id = c\.firebase_session_id/)
+    assert.match(query, /COUNT\(DISTINCT c\.event_id\) AS fatal_events/)
+    assert.match(query, /COUNT\(DISTINCT IF\(s\.instance_id IS NULL, c\.event_id, NULL\)\) AS unmatched_fatal_events/)
+    assert.doesNotMatch(query, /installation_uuid/)
+    const [sessions, crashes] = query.split('LEFT JOIN')
+    for (const part of [sessions, crashes]) {
+      for (const version of ['new', 'previous']) {
+        const window = new RegExp(`display_version = @${version}_version AND (c\\.)?event_timestamp >= @${version}_since AND (c\\.)?event_timestamp < TIMESTAMP_ADD\\(@${version}_since, INTERVAL @days DAY\\)`)
+        assert.match(part, window)
+      }
+    }
+    assert.match(flat(crashedUsers), /A version with no row has zero crashed users and zero fatal events\./)
+  })
+
+  it('counts crashed installations only when the user typed the user counts', () => {
+    const fallback = crashedUsers.slice(crashedUsers.indexOf('**Only when the user typed the user counts**'))
+    assert.match(fallback, /COUNT\(DISTINCT installation_uuid\) AS crashed_installations/)
+    assert.match(flat(fallback), /label it in the report as installations not tied to a session/)
+    assert.equal(crashedUsers.split('installation_uuid').length - 1, 1)
+  })
+
+  it('holds above the unmatched share, except with no fatal event or typed user counts', () => {
+    const compare = text.slice(text.indexOf('7. **Compare.**'), text.indexOf('8. **Verdict**'))
+    assert.match(compare, /When `unmatched_fatal_events` \/ `fatal_events` is above the maximum unmatched share \(5%\) for either version, answer \*\*HOLD\*\*/)
+    assert.match(compare, /Skip this check for a version with no fatal event and for user counts the user typed\./)
+    const verdict = text.slice(text.indexOf('8. **Verdict**'))
+    const hold = verdict.slice(0, verdict.indexOf('2. **HALT**'))
+    assert.match(hold, /the unmatched share is above its maximum/)
+  })
+
+  it('uses the same unmatched share as the App Store gate', () => {
+    const appstoreGate = fs.readFileSync(path.join(dir, '..', 'appstore', 'references', 'phased-release-gate.md'), 'utf8')
+    const theirs = Number(appstoreGate.match(/^max_unmatched_share: ([\d.]+)$/m)[1])
+    const ours = ruleSection('Staged-rollout gate thresholds').match(/^\| Maximum unmatched share \| ([\d.]+)% /m)
+    assert.ok(ours, 'no maximum unmatched share in the rules file')
+    assert.equal(Number(ours[1]) / 100, theirs)
   })
 
   it('counts fatal crashes with error_type, not the deprecated is_fatal', () => {
