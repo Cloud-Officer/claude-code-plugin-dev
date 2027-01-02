@@ -1,7 +1,9 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { describe, it } = require('node:test')
 
@@ -96,7 +98,35 @@ describe('appstore pre-submission check', () => {
       assert.ok(tools.includes(tool), tool)
     }
     assert.match(presubmit, /`xcodebuild -showBuildSettings -json /)
-    assert.match(presubmit, /`plutil -convert json -o - <file>`/)
+    assert.match(presubmit, /plutil -convert json -o - "\$FILE"/)
+  })
+
+  it('never types a plist path into a command', () => {
+    assert.match(presubmit.replace(/\s+/g, ' '), /Set `FILE` by `find` pattern only, never by typing a path found in the project/)
+    assert.doesNotMatch(presubmit, /plutil [^\n`]*<file>/)
+  })
+
+  it('reads every privacy manifest when folder names hold spaces, quotes or shell syntax', () => {
+    const block = [...presubmit.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).find((code) => code.includes('plutil'))
+    assert.ok(block, 'no plutil block')
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plist-'))
+    try {
+      const bin = path.join(tmp, 'bin')
+      const project = path.join(tmp, 'project')
+      fs.mkdirSync(bin)
+      fs.writeFileSync(path.join(bin, 'plutil'), '#!/bin/sh\n[ -f "$5" ] && [ $# -eq 5 ] && echo "read:$5"\n', { mode: 0o755 })
+      const folders = ['App', 'My SDK', '$(touch pwned)', ';touch pwned;', "it's", '`touch pwned`']
+      for (const folder of folders) {
+        fs.mkdirSync(path.join(project, folder), { recursive: true })
+        fs.writeFileSync(path.join(project, folder, 'PrivacyInfo.xcprivacy'), '')
+      }
+      const out = execFileSync('bash', ['-c', block], { cwd: project, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+      const seen = out.split('\n').filter((line) => line.startsWith('read:')).sort()
+      assert.deepEqual(seen, folders.map((folder) => `read:./${folder}/PrivacyInfo.xcprivacy`).sort())
+      assert.deepEqual(fs.readdirSync(project).sort(), [...folders].sort())
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
 

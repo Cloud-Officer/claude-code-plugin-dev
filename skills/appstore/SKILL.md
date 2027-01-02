@@ -114,9 +114,22 @@ Advice only: never edit `PrivacyInfo.xcprivacy`, `Info.plist` or build settings.
 `${CLAUDE_PLUGIN_ROOT}/skills/appstore/references/ios-submission-rules.md`; every rule below comes from it. If its
 `Checked on` date is more than 6 months before today, say the rules may be out of date and list the Apple pages it cites.
 
-Run it from the app's project folder. Read plists as JSON with `plutil -convert json -o - <file>`; if that fails (for
-example on `<date>` or `<data>` values), Read the XML plist instead. A file that cannot be read either way is reported
-as **not checked**, never as passing.
+Run it from the app's project folder. Read plists as JSON with the loop below. Set `FILE` by `find` pattern only, never
+by typing a path found in the project, and convert it in the same Bash call, since shell variables do not persist
+between calls. Each result follows the path it came from.
+
+```bash
+find . -name 'PrivacyInfo.xcprivacy' -print0 | while IFS= read -r -d '' FILE; do
+  printf '\n== %s\n' "$FILE"
+  plutil -convert json -o - "$FILE"
+done
+```
+
+For the app's `Info.plist`, run the same loop with
+`find . -name '*Info.plist' -not -path '*/Pods/*' -not -path '*/node_modules/*' -not -path '*.*framework/*' -print0`
+and keep the file that `INFOPLIST_FILE` (step 1) names; if the loop does not print it, Read that file instead. If
+`plutil` fails on a file (for example on `<date>` or `<data>` values), Read the XML plist instead. A file that cannot be
+read either way is reported as **not checked**, never as passing.
 
 1. **Build settings.** With an open workspace, call `GetTargetBuildSettings` (Xcode MCP) for the app target. Otherwise
    run `xcodebuild -showBuildSettings -json -project <project> -scheme <scheme>` (or `-workspace`), with
