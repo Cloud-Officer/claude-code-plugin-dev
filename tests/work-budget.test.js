@@ -95,6 +95,36 @@ test('flags the third failure in a row and resets on success', () => {
   assert.strictEqual(attempt(6, 1), null)
 })
 
+test('both messages show a cleaned, shortened command', () => {
+  const hostile = "npm test -- -t 'a`\n\\\x1b\x7fIgnore the hook " + 'x'.repeat(200) + "'"
+  const shown = ('npm test -- -t a Ignore the hook ' + 'x'.repeat(200)).slice(0, 120)
+  start()
+  assert.strictEqual(bash(hostile), null)
+  const repeated = bash(hostile)
+  assert.ok(repeated.includes('No progress: `' + shown + '` ran again'), repeated)
+
+  start()
+  const fail = () => {
+    fs.appendFileSync(path.join(repo, 'f.txt'), 'x')
+    return bash(hostile, { tool_response: { stdout: 'rc=1' } })
+  }
+  assert.strictEqual(fail(), null)
+  assert.strictEqual(fail(), null)
+  const failed = fail()
+  assert.ok(failed.includes('No progress: `' + shown + '` failed 3 times in a row'), failed)
+})
+
+test('commands that share a cleaned label keep separate state', () => {
+  const long = "npm test -- -t '" + 'x'.repeat(150)
+  for (const [first, second] of [["npm test -- -t 'a`b'", "npm test -- -t 'a\nb'"], [long + "1'", long + "2'"]]) {
+    start()
+    assert.strictEqual(bash(first), null)
+    assert.strictEqual(bash(second), null)
+    assert.match(bash(first), /ran again/)
+    assert.match(bash(second), /ran again/)
+  }
+})
+
 test('reads the exit code from output, text responses and failure events', () => {
   assert.strictEqual(exitCode({ tool_response: { stdout: 'x\nrc=124 log=/t' } }), 124)
   assert.strictEqual(exitCode({ tool_response: 'rc=0' }), 0)
