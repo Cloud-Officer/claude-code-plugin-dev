@@ -52,6 +52,8 @@ Prefer MCP tools when available; fall back on errors. Never let one tool failure
 | Core Web Vitals / Lighthouse / a11y | `mcp__chrome-devtools__*` (bundled: `lighthouse_audit` for accessibility, best practices and SEO; performance traces for CWV; a11y snapshot) | note as not-run + recommend Lighthouse in Chrome DevTools |
 | Consent-banner account state (7.5) | `mcp__cookieyes__*` read-only tools (optional remote MCP) | skip the account checks; the rendered checks still run |
 
+**Site URLs in shell commands.** A URL taken from the site (`robots.txt`, a sitemap `<loc>`, a link, a redirect) is first made absolute, without a shell command: decode its entities such as `&amp;`, resolve a relative link against its page (or the page's `<base>`), and percent-encode as UTF-8 every character of its path and query that the pattern below refuses, so `/à-propos` becomes `https://<host>/%C3%A0-propos`. Compare sitemap and link URLs in this form. It must then match `^https?://[A-Za-z0-9._~:/?#@&=+,;%-]+$` before it reaches a shell command, then goes after `--` and in double quotes. If it does not match, skip it and list it in the report. This holds for every `curl` call, the sitemap pass and the crawl included.
+
 ## Phase 2: Exemption Check
 
 SEO/GEO only applies to **publicly indexable** pages. Stop early (write a short exemption report and STOP) if any of:
@@ -110,7 +112,7 @@ For each item, gather evidence per the Evidence rule. In **codebase** mode, read
 ### 4.4 Sitemap
 
 - `sitemap.xml` exists, lists indexable pages, includes `<lastmod>`, excludes `noindex` pages, under 50MB / 50k URLs per file, and is referenced in `robots.txt`.
-- **Whole-sitemap pass** (every URL, not the page sample). Read every sitemap listed in `robots.txt` plus `/sitemap.xml`, follow each `<sitemapindex>` to its child sitemaps, and extract every `<loc>` (`curl -sL <sitemap> | grep -o '<loc>[^<]*</loc>'`). This reads sitemap files only — no page fetches — and reports, with counts and up to 20 example URLs each:
+- **Whole-sitemap pass** (every URL, not the page sample). Read every sitemap listed in `robots.txt` plus `/sitemap.xml`, follow each `<sitemapindex>` to its child sitemaps, and extract every `<loc>` (`curl -sL -- "<sitemap>" | grep -o '<loc>[^<]*</loc>'`). This reads sitemap files only — no page fetches — and reports, with counts and up to 20 example URLs each:
   - **Query-string URLs** — any `<loc>` containing `?` (session, sort or tracking parameters create duplicate content).
   - **Duplicate slugs** — the same last path segment under two or more paths (`/blog/pricing` and `/docs/pricing`), plus exact duplicate `<loc>` values and URLs that differ only by a trailing slash or letter case.
 - **Click depth and orphans.** Run a breadth-first crawl from the homepage over internal `<a href>` links: **sequential requests only, `GET`/`HEAD` only, capped at 500 pages**, same host, skip `rel="nofollow"` and non-HTML responses. Record each page's click depth (homepage = 0). Then report:

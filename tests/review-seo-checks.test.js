@@ -136,6 +136,43 @@ describe('review-seo whole sitemap', () => {
   })
 })
 
+describe('review-seo site URLs in shell commands', () => {
+  const rule = () => paragraph('Site URLs in shell commands.')
+  const pattern = () => {
+    const found = /`(\^https\?:[^`]+\$)`/.exec(rule())
+    assert.ok(found, 'missing URL pattern')
+    return new RegExp(found[1])
+  }
+
+  it('quotes the sitemap URL and ends the curl options before it', () => {
+    assert.ok(sitemap.includes('`curl -sL -- "<sitemap>" | grep -o \'<loc>[^<]*</loc>\'`'))
+    assert.doesNotMatch(skill, /curl [^`\n|]*[^"]<[a-z]/)
+  })
+
+  it('covers every curl call and the crawl, and reports the URLs it skips', () => {
+    assert.match(rule(), /every `curl` call, the sitemap pass and the crawl included/)
+    assert.match(rule(), /skip it and list it in the report/)
+    assert.match(rule(), /after `--` and in double quotes/)
+  })
+
+  it('makes the URL absolute and encoded before the check, so ordinary links are not skipped', () => {
+    assert.match(rule(), /decode its entities such as `&amp;`, resolve a relative link against its page[^.]*percent-encode as UTF-8 every character of its path and query that the pattern below refuses[^.]*\. Compare sitemap and link URLs in this form\. It must then match/)
+    assert.match(new URL('/à-propos', 'https://example.com/blog/').href, pattern())
+  })
+
+  it('accepts ordinary URLs, with query separators and percent escapes', () => {
+    for (const url of ['https://example.com/s.xml', 'http://example.com:8080/a-b_c~d/?x=1&y=%20z;k=a+b,c#top', 'https://example.com/@user']) {
+      assert.match(url, pattern())
+    }
+  })
+
+  it('refuses characters the shell acts on inside or outside double quotes, and other schemes', () => {
+    for (const url of ['https://x/$(id)', 'https://x/${HOME}', 'https://x/`id`', 'https://x/"', "https://x/'", 'https://x/a b', 'https://x/a\\b', 'https://x/a\nid', 'https://x/a|id', 'https://x/>f', 'file:///etc/passwd', '-o/tmp/x', 'https://', '']) {
+      assert.doesNotMatch(url, pattern())
+    }
+  })
+})
+
 describe('review-seo JSON-LD field checks', () => {
   it('checks fields against current Google documentation, not a remembered table', () => {
     assert.match(structuredData, /required and recommended properties on Google's current rich-result documentation/)
