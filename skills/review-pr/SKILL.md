@@ -105,7 +105,9 @@ git fetch --quiet origin "refs/pull/<PR>/head"
 git rev-parse --verify "<headRefOid>^{commit}"
 ```
 
-`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head with `git show <headRefOid>:<path>` and `git grep <pattern> <headRefOid>`, never from the working tree. When the SHA is in a shell variable, write `"${SHA}:<path>"` with braces: zsh reads `$SHA:c` as a modifier and corrupts the path.
+`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head, never from the working tree: with `headRefOid` in `SHA`, use `git show "${SHA}":'<path>'` and `git grep -e '<pattern>' "${SHA}"`. Keep the braces: zsh reads `$SHA:c` as a modifier and corrupts the path.
+
+Put every path, branch name, pattern or other value read from the PR on a command line only inside single quotes, as above, in every step of this skill: inside double quotes the shell still runs `$(...)` and backticks. When the value contains a single quote or a control character, do not run the command and make the PR `Can't confirm`, with the value as the reason.
 
 Find the tickets, in this order: `closingIssuesReferences`; Jira keys matching `\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b` in the title, the branch name, then the body; `#<n>` references in the title or body. A candidate that the tracker does not recognise (such as `UTF-8`) is ignored.
 
@@ -371,9 +373,9 @@ Skip a PR, and say why in one line, when its head is on a fork (`gh pr view <PR>
 
 For each PR to fix:
 
-1. `headRefName` must match `^[A-Za-z0-9._/-]+$` and must not contain `..`. Run `git fetch --quiet origin "<headRefName>"`, then look for the branch in `git worktree list --porcelain`:
-   - **Checked out somewhere** (the main checkout included): use that folder, only when `git status --porcelain` is empty there and `git merge --ff-only "origin/<headRefName>"` succeeds. Otherwise stop this PR and say why: `create-pr` commits everything in the folder, the user's own work included.
-   - **Not checked out:** `git worktree add -B "<headRefName>" ".claude/worktrees/<folder>" "origin/<headRefName>"`, where `<folder>` is the branch name with each `/` replaced by `-`.
+1. `headRefName` must match `^[A-Za-z0-9._/-]+$` and must not contain `..`. Run `git fetch --quiet origin '<headRefName>'`, then look for the branch in `git worktree list --porcelain`:
+   - **Checked out somewhere** (the main checkout included): use that folder, only when `git status --porcelain` is empty there and `git merge --ff-only 'origin/<headRefName>'` succeeds. Otherwise stop this PR and say why: `create-pr` commits everything in the folder, the user's own work included.
+   - **Not checked out:** `git worktree add -B '<headRefName>' '.claude/worktrees/<folder>' 'origin/<headRefName>'`, where `<folder>` is the branch name with each `/` replaced by `-`.
 2. Apply each chosen plan and Should fix item exactly as its `Fix:` line says, following the `code-standards` skill. Add or update a test for every bug item and run the affected tests; a failing test stops that PR, and you report it. Every test or lint run takes the form `LOG=$(mktemp); timeout -k 10 300 <command> > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"`, with at most `300` seconds for tests and lint and `900` for builds (Gradle, `xcodebuild`, `swift`, `cargo`, Maven, Docker); leave `timeout` out only when neither `timeout` nor `gtimeout` is installed. Send file edits and test runs as separate Bash commands: the run guard refuses the whole command, so an edit sent with a refused run is lost too. Settle a conflict by merging the base branch in, never by a rebase, because `create-pr` does not force a push.
 3. Invoke the `create-pr` skill from the worktree. It commits, signs, pushes to the existing branch and treats the already-open PR as success. If signing fails, stop and ask the user to unlock 1Password.
 4. Bring the PR body up to date, since `create-pr` leaves an existing body alone. First update the change record when there is one, at `$(git rev-parse --path-format=absolute --git-common-dir)/co-dev/change-records/<headRefName>.md` (for a combined PR, the record of the issue the fix belongs to): Tests **Done**, Docs **Updated**, and what changed in the design under **Differences from plan**. Then read the live body, replace only those values and any Impact line that changed, keep everything else (the closing keyword and the visual proof included), and write it back once from a file in the session's temporary folder:
@@ -382,7 +384,7 @@ For each PR to fix:
    gh api -X PATCH "repos/{owner}/{repo}/pulls/<PR>" -F body=@"<file>" --jq .html_url
    ```
 
-5. Remove the worktree with `git worktree remove "<folder>"`, only when this run created it.
+5. Remove the worktree with `git worktree remove '<folder>'`, only when this run created it.
 
 Finish with one line per PR: the items fixed and the pushed commit, or why it stopped.
 
