@@ -231,3 +231,35 @@ test('create-pr runs the gate between staging and committing, and again before p
   assert.match(frontmatter, /Bash\(\*\/skills\/create-pr\/scripts\/secret-gate\.js\*\)/)
   assert.match(frontmatter, /AskUserQuestion/)
 })
+
+test('the Remove and .gitignore commands take a staged path only as a single-quoted literal', () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'skills', 'create-pr', 'SKILL.md'), 'utf8')
+  const section = doc.slice(doc.indexOf('### Secret gate findings'), doc.indexOf('## Step 4'))
+  const remove = section.split('\n').find(line => line.startsWith('- **Remove**'))
+  const ignore = section.split('\n').find(line => line.startsWith('- **Add to `.gitignore`**'))
+  for (const line of [remove, ignore]) assert.ok(line.includes("`git rm --cached -- '<file>'`"), line)
+  assert.ok(ignore.includes("`printf '\\n%s\\n' '<file>' >> .gitignore`"), ignore)
+  assert.doesNotMatch(doc, /git rm --cached -- "?<file>/)
+  assert.match(section, /always passed as a single-quoted literal/)
+  assert.ok(section.includes("each embedded single quote written as `'\\''`"))
+})
+
+test('the documented commands unstage and ignore a path that holds shell syntax without running it', () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'skills', 'create-pr', 'SKILL.md'), 'utf8')
+  const commands = /- \*\*Add to `\.gitignore`\*\* — [^\n]*?`(printf [^`]*)`[^\n]*?`(git rm [^`]*)`/.exec(doc)
+  assert.ok(commands)
+  for (const name of ['a$(touch pwned).pem', 'x;touch pwned;.key', 'two words.pem', "it's.key"]) {
+    const r = repo()
+    r.write('.gitignore', 'node_modules')
+    r.write(name, 'x\n')
+    r.git('add', '-A')
+    for (const command of commands.slice(1)) {
+      const run = spawnSync('sh', ['-c', command.replace('<file>', () => name.replaceAll("'", "'\\''"))], { cwd: r.dir, encoding: 'utf8' })
+      assert.equal(run.status, 0, run.stderr)
+    }
+    r.git('add', '-A')
+    assert.deepEqual(gate.scan(r.dir), { clean: true, files: [], secrets: [] }, name)
+    assert.deepEqual(fs.readdirSync(r.dir).sort(), ['.git', '.gitignore', name].sort())
+    assert.match(fs.readFileSync(path.join(r.dir, '.gitignore'), 'utf8'), /^node_modules\n/)
+  }
+})
