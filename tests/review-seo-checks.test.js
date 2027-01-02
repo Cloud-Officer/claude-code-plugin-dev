@@ -155,8 +155,9 @@ describe('review-seo site URLs in shell commands', () => {
     assert.match(rule(), /after `--` and in double quotes/)
   })
 
-  it('checks the URL after its entities are decoded', () => {
-    assert.match(rule(), /once its entities such as `&amp;` are decoded, must match/)
+  it('makes the URL absolute and encoded before the check, so ordinary links are not skipped', () => {
+    assert.match(rule(), /decode its entities such as `&amp;`, resolve a relative link against its page[^.]*percent-encode as UTF-8 every character of its path and query that the pattern below refuses[^.]*\. Compare sitemap and link URLs in this form\. It must then match/)
+    assert.match(new URL('/à-propos', 'https://example.com/blog/').href, pattern())
   })
 
   it('accepts ordinary URLs, with query separators and percent escapes', () => {

@@ -52,7 +52,7 @@ Prefer MCP tools when available; fall back on errors. Never let one tool failure
 | Core Web Vitals / Lighthouse / a11y | `mcp__chrome-devtools__*` (bundled: `lighthouse_audit` for accessibility, best practices and SEO; performance traces for CWV; a11y snapshot) | note as not-run + recommend Lighthouse in Chrome DevTools |
 | Consent-banner account state (7.5) | `mcp__cookieyes__*` read-only tools (optional remote MCP) | skip the account checks; the rendered checks still run |
 
-**Site URLs in shell commands.** A URL taken from the site (`robots.txt`, a sitemap `<loc>`, a link, a redirect), once its entities such as `&amp;` are decoded, must match `^https?://[A-Za-z0-9._~:/?#@&=+,;%-]+$` before it reaches a shell command, then goes after `--` and in double quotes. If it does not match, skip it and list it in the report. This holds for every `curl` call, the sitemap pass and the crawl included.
+**Site URLs in shell commands.** A URL taken from the site (`robots.txt`, a sitemap `<loc>`, a link, a redirect) is first made absolute, without a shell command: decode its entities such as `&amp;`, resolve a relative link against its page (or the page's `<base>`), and percent-encode as UTF-8 every character of its path and query that the pattern below refuses, so `/à-propos` becomes `https://<host>/%C3%A0-propos`. Compare sitemap and link URLs in this form. It must then match `^https?://[A-Za-z0-9._~:/?#@&=+,;%-]+$` before it reaches a shell command, then goes after `--` and in double quotes. If it does not match, skip it and list it in the report. This holds for every `curl` call, the sitemap pass and the crawl included.
 
 ## Phase 2: Exemption Check
 

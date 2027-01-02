@@ -105,9 +105,15 @@ git fetch --quiet origin "refs/pull/<PR>/head"
 git rev-parse --verify "<headRefOid>^{commit}"
 ```
 
-`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head, never from the working tree: with `headRefOid` in `SHA`, use `git show "${SHA}":'<path>'` and `git grep -e '<pattern>' "${SHA}"`. Keep the braces: zsh reads `$SHA:c` as a modifier and corrupts the path.
+`headRefOid` must match `^[0-9a-f]{40}$`. Read code at the PR head, never from the working tree: `git show '<headRefOid>:<path>'`. Write the commit id itself, never a shell variable: each Bash call is a new shell, and with an empty variable `git show` prints the local copy with no error. Search with the pattern on stdin (`-E` in place of `-F` for a regular expression), and choose another delimiter when the pattern holds that line:
 
-Put every path, branch name, pattern or other value read from the PR on a command line only inside single quotes, as above, in every step of this skill: inside double quotes the shell still runs `$(...)` and backticks. When the value contains a single quote or a control character, do not run the command and make the PR `Can't confirm`, with the value as the reason.
+```bash
+git grep -F -f - '<headRefOid>' <<'PATTERN_EOF'
+<pattern>
+PATTERN_EOF
+```
+
+Put every path, branch name or other value read from the PR on a command line only inside single quotes, as above, in every step of this skill: inside double quotes the shell still runs `$(...)` and backticks. When the value contains a single quote or a control character, do not run the command and make the PR `Can't confirm`, with the value as the reason. A search pattern goes on stdin instead, so a quote in it is fine.
 
 Find the tickets, in this order: `closingIssuesReferences`; Jira keys matching `\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b` in the title, the branch name, then the body; `#<n>` references in the title or body. A candidate that the tracker does not recognise (such as `UTF-8`) is ignored.
 

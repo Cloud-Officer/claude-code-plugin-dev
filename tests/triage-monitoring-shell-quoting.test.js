@@ -34,6 +34,26 @@ describe('triage-monitoring sub-agent git log', () => {
   }
 })
 
+describe('triage-monitoring query text', () => {
+  const form = investigate.match(/```bash\n(newrelic [\s\S]*?)```/)[1]
+
+  it('reaches the New Relic CLI unchanged, quotes and shell syntax included', () => {
+    const query = "SELECT count(*) FROM Log WHERE appName = 'x' AND message LIKE '%$(echo pwned)%`id`'"
+    const script = `newrelic() { printf '%s\\0' "$@"; }\n${form.replace('<query>', () => query)}`
+    assert.deepEqual(execFileSync('bash', ['-c', script], { encoding: 'utf8' }).split('\0').slice(0, -1), ['nrql', 'query', '--query', query])
+  })
+
+  it('is the only exception to the single-quote refusal', () => {
+    assert.match(investigate, /The text of a query \(NRQL, SQL\) is the one exception/)
+  })
+})
+
+describe('triage-monitoring merged pull requests', () => {
+  it('are listed from the repository, not from the workspace root', () => {
+    assert.ok(investigate.includes("`cd '<repo>' && gh pr list --state merged --search 'merged:>=<date>'`"))
+  })
+})
+
 describe('triage-monitoring shell value rule', () => {
   it('is part of every sub-agent prompt', () => {
     assert.ok(rule, 'no shell value rule in Step 5')
