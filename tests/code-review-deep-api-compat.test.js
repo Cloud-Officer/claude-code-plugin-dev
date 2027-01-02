@@ -107,6 +107,17 @@ describe('code-review-deep api-compat prompt', () => {
     assert.match(prompt, /not by oasdiff's level/)
   })
 
+  it('passes a spec path to oasdiff only in single quotes', () => {
+    assert.ok(prompt.includes(`oasdiff changelog --format json "$BASE_DIR"/'<path>' './<path>'`))
+    assert.doesNotMatch(prompt, /\$BASE_DIR\/<path>| <path> for each/)
+  })
+
+  it('keeps a path with any other character out of the shell and compares it by hand', () => {
+    const step = prompt.replace(/\s+/g, ' ').split('3. Tool first')[1].split('4. Fallback')[0]
+    assert.match(step, /outside \[A-Za-z0-9\._\/-\] is never passed to a shell command/)
+    assert.match(step, /compare that spec by hand as in step 4, opening both copies with the Read tool/)
+  })
+
   it('diffs against the base ref and unpacks it only into a fresh temp dir', () => {
     assert.match(prompt, /git diff --name-only <base_ref>\.\.\.HEAD/)
     assert.match(prompt, /mktemp -d/)
