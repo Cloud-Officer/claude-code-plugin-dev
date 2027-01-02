@@ -67,11 +67,12 @@ rather than cleaning it up.
 
 **Subusers (`on-behalf-of`).** When `SENDGRID_ON_BEHALF_OF` is set, add `-H "on-behalf-of: $SENDGRID_ON_BEHALF_OF"` to
 every call whose section below says it accepts the header. When the user names a different subuser for one call, write
-that username literally in the header — only if it matches `^[A-Za-z0-9._@+-]+$`; reject anything else rather than
-cleaning it up. Partner accounts address a customer account with `on-behalf-of: account-id <account_id>`. Sections
-marked **no on-behalf-of** (Mail Send, Marketing Campaigns, Email Activity, Email Logs, IP address management,
-subusers, SSO, verified senders, Email Validation) ignore or reject the header: for a subuser's data there, use an API
-key created inside that subuser.
+that username literally in the header. Partner accounts address a customer account with
+`on-behalf-of: account-id <account_id>`. Every value written into a header (the subuser username, `<account_id>` or any
+other, whether it came from the user or from an API response) must match `^[A-Za-z0-9._@+-]+$`; anything else is
+rejected rather than cleaned up: report it and do not build the call. Sections marked **no on-behalf-of** (Mail Send,
+Marketing Campaigns, Email Activity, Email Logs, IP address management, subusers, SSO, verified senders, Email
+Validation) ignore or reject the header: for a subuser's data there, use an API key created inside that subuser.
 
 **Responses.** Success is 200, 201, 202 (accepted for async processing) or 204 (no body). Errors come back as
 `{"errors": [{"field": "...", "message": "..."}]}` — report every entry. Pipe through `jq` to trim large responses (for
@@ -754,8 +755,9 @@ only (see the clause at the top).
   the list, including the machine running this session, and confirm the user's current public IP is in the request.
   Before removing an entry, check it is not the only one covering the current IP.
 - **Creating an API key** returns the secret once. Do not print it into the conversation unless the user asks; offer
-  to save the response's `api_key` to a file the user names (`jq -r '.api_key' > <file>`) and report only the path,
-  the name and the scopes.
+  to save the response's `api_key` to a file the user names (`jq -r '.api_key' > '<file>'`) and report only the path,
+  the name and the scopes. Before creating the key, settle the file: its path must match `^[A-Za-z0-9._/-]+$`; reject
+  anything else and ask for another path, because the secret cannot be fetched again.
 - **S — sends** (`mail/send` without sandbox mode, a single send scheduled or given `send_at`, the marketing test send,
   removing a pause or cancel from a scheduled batch): show the `from` address, subject or template ID and version, the
   recipient count with the first few recipients (or the list/segment names and contact counts), the unsubscribe group,

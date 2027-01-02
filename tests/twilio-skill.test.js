@@ -53,6 +53,50 @@ describe('twilio skill value patterns', () => {
     assert.equal(url.test('https://user:pass@example.com/sms'), false)
   })
 
+  it('rejects a value of any kind that has no row in the table', () => {
+    const rule = flat(conventions.split('**Values.**')[1].split('\n\n')[0])
+    assert.match(rule, /a value of any kind with no row in the table, is \*\*rejected, not cleaned up\*\*/)
+  })
+
+  it('has a row for the other value kinds the documented calls take', () => {
+    const samples = {
+      'Email address (Verify `To`)': ['jane@example.com', 'jane'],
+      'Verification code': ['123456', '123'],
+      'Amount (`TriggerValue`)': ['+50.25', '50.'],
+      'Duration (`Timers.*`)': ['PT1H', '1 hour'],
+      'Number search (`Contains`)': ['514*****55', '5']
+    }
+    for (const [name, [good, bad]] of Object.entries(samples)) {
+      assert.ok(patterns[name], `no pattern row for ${name}`)
+      assert.match(good, patterns[name], name)
+      assert.doesNotMatch(bad, patterns[name], name)
+    }
+  })
+
+  it('accepts a lookup of every documented package', () => {
+    const fields = patterns['Lookup packages (`Fields`)']
+    assert.ok(fields, 'no pattern row for Fields')
+    assert.match('line_type_intelligence,caller_name,sim_swap,call_forwarding,identity_match,reassigned_number', fields)
+    for (const bad of ['', 'caller_name,', 'caller_name sim_swap', "caller_name'", '$(id)']) assert.doesNotMatch(bad, fields, JSON.stringify(bad))
+  })
+
+  it('says where to find the values of an enum the tables do not list', () => {
+    const rule = flat(conventions.split('**Enum values.**')[1].split('\n\n')[0])
+    assert.match(rule, /A `…Method` field is `GET` or `POST`/)
+    for (const field of ['MachineDetection', 'RecordingChannels', 'StatusCallbackEvent']) assert.ok(rule.includes('`' + field + '`'), field)
+    assert.match(rule, /accept only a value its schema or description lists/)
+    const safe = new RegExp(/`(\^[^`]+\$)`/.exec(rule)[1])
+    for (const good of ['Enable', 'DetectMessageEnd', 'dual', 'in-progress']) assert.match(good, safe)
+    for (const bad of ["Enable'", '$(id)', 'a b', '-x', '']) assert.doesNotMatch(bad, safe, JSON.stringify(bad))
+  })
+
+  it('accepts plain file paths and refuses names that lose the secret or run as a command', () => {
+    const file = patterns['File path']
+    assert.ok(file, 'no pattern row for File path')
+    for (const good of ['key.txt', 'secrets/twilio-key_1.txt', '/tmp/key', 'a'.repeat(200)]) assert.match(good, file)
+    for (const bad of ['', 'twilio key.txt', 'a;id', '$(id)', '`id`', "a'b", 'a"b', 'a\nb', '~/key', 'a'.repeat(201)]) assert.doesNotMatch(bad, file, JSON.stringify(bad))
+  })
+
   it('sends free text through stdin, never on the command line', () => {
     assert.match(flat(conventions), /never goes on the command line/)
     assert.match(conventions, /--data-urlencode 'Body@-'/)
@@ -130,6 +174,12 @@ describe('twilio skill safety rules', () => {
   it('keeps new secrets out of the conversation', () => {
     assert.match(rules, /Creating an API key or subaccount/)
     assert.match(rules, /report only the path, the SID and the friendly name/)
+  })
+
+  it('saves a one-time secret to a quoted path checked before the key or subaccount is created', () => {
+    assert.ok(rules.includes("`jq -r '.secret' > '<file>'`"))
+    assert.doesNotMatch(skill, /> <file>/)
+    assert.match(rules, /Before creating the key or subaccount, settle the file: its path must match the file path pattern; reject anything else/)
   })
 
   it('marks every endpoint row with an access level', () => {
