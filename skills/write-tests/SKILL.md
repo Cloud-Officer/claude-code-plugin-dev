@@ -160,7 +160,7 @@ Break one protection at a time, never commit a break, and never run one against 
 | Python (pytest) | `pytest path::test_name` → `pytest` | `pytest --cov=pkg` |
 | Python (unittest) | `python -m unittest module.Class.test` | `coverage run -m unittest discover && coverage report` |
 | JS/TS (Vitest) | `npx vitest run path` → `npx vitest run` | `npx vitest run --coverage` |
-| JS/TS (Jest) | `npx jest path -t "name"` → `npx jest` | `npx jest --coverage` |
+| JS/TS (Jest) | `npx jest path -t 'name'` → `npx jest` | `npx jest --coverage` |
 | JS/TS (Playwright) | `npx playwright test path` | `--reporter=html` |
 | C#/.NET | `dotnet test --filter Name` → `dotnet test` | `dotnet test --collect:"XPlat Code Coverage"` |
 | Swift (SwiftPM) | `swift test --filter Name` → `swift test` | `swift test --enable-code-coverage` |
@@ -179,8 +179,10 @@ recheck it without a full rebuild. Once it builds, `RunSomeTests` with `{ target
 verbatim from `GetTestList` for the narrow pass, then `RunAllTests` for the full one. Report failures by test identifier
 with the assertion message.
 
-The scheme, destination and test id come from the project and `GetTestList`, so in any `xcodebuild` command each goes
-in single quotes with every embedded `'` written `'\''` — never double quotes, where `$(...)`, backticks and `\` stay live.
+**Quote every outside value.** Every value taken from the repository, a tool return or the user (test paths and names,
+modules, an Xcode scheme, destination or test id) goes in single quotes in every shell command, with each embedded `'`
+written `'\''` — never double quotes, where `$(...)`, backticks and `\` stay live. In the command tables, `path`, `Name`
+and `test_name` are placeholders: quote the value that replaces them.
 
 **Instrumented mobile tests** (Android `connectedAndroidTest`, iOS on a simulator) need a device/emulator. If none is
 available, generate the tests, state clearly that they were **not executed** for lack of a device, and run whatever
