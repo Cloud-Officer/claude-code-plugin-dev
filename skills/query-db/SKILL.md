@@ -96,7 +96,7 @@ Never print a connection variable's value. List which are defined by name only: 
 
 **1. Pick the environment** — once, before the first connection: an environment the user named (`on prod`, `beta`, `/co-dev:query-db rc …`); else `DB_ENV`; else the only entry of `DB_ENVS`; else ask with `AskUserQuestion`, one option per `DB_ENVS` entry. A name not listed in `DB_ENVS` is refused, never guessed. Keep the choice for every later query in the conversation until the user names another, and prefix every result with the environment, e.g. `[beta]`.
 
-**2. Use that environment's variables.** In every command in this file, write each connection variable `$VAR` as `${VAR_<ENV>:-$VAR}`, and the Redis URL as `${REDIS_URL_<ENV>:-${CACHE_DSN_<ENV>:-${REDIS_URL:-$CACHE_DSN}}}`. For beta:
+**2. Use that environment's variables.** In every command in this file, write each connection variable `$VAR` as `${VAR_<ENV>:-$VAR}`, and the Redis URL `${REDIS_URL:-$CACHE_DSN}` as `${REDIS_URL_<ENV>:-${CACHE_DSN_<ENV>:-${REDIS_URL:-$CACHE_DSN}}}`. For beta:
 
 ```bash
 MYSQL_PWD="${MYSQL_PASS_BETA:-$MYSQL_PASS}" mysql -h "${MYSQL_HOST_BETA:-$MYSQL_HOST}" -P "${MYSQL_PORT_BETA:-$MYSQL_PORT}" -u "${MYSQL_USER_BETA:-$MYSQL_USER}" "${MYSQL_DB_BETA:-$MYSQL_DB}" <<'SQL'
@@ -241,7 +241,7 @@ JSON
 ### Redis
 
 ```bash
-redis-cli -u "$REDIS_URL" <<'CMD'
+redis-cli -u "${REDIS_URL:-$CACHE_DSN}" <<'CMD'
 COMMAND
 CMD
 ```
@@ -311,7 +311,7 @@ Look for the "CLI Command" section in `docs/db.md`. It specifies the command to 
 | SQLite        | `sqlite3 "$SQLITE_DB" "SELECT 1"`                                                                                       |
 | MongoDB       | `mongosh "$MONGODB_URI" --eval "db.runCommand({ping: 1})"`                                                              |
 | Elasticsearch | `curl -s "$ES_URL/_cluster/health"`                                                                                     |
-| Redis         | `redis-cli -u "$REDIS_URL" PING`                                                                                        |
+| Redis         | `redis-cli -u "${REDIS_URL:-$CACHE_DSN}" PING`                                                                          |
 | BigQuery      | `bq query --use_legacy_sql=false --project_id="$BQ_PROJECT" "SELECT 1"` (auth: `gcloud auth application-default login`) |
 
 **If connection fails:** Output the required environment variables and ask the user to configure them before proceeding.
@@ -468,12 +468,12 @@ Redis queries are command-based; commands go to `redis-cli` on stdin via a quote
 
 ```bash
 # Get hash data
-redis-cli -u "$REDIS_URL" <<'CMD'
+redis-cli -u "${REDIS_URL:-$CACHE_DSN}" <<'CMD'
 HGETALL user:123
 CMD
 
 # Sorted set range, unique visitors, key scan, multi-get — one command per line
-redis-cli -u "$REDIS_URL" <<'CMD'
+redis-cli -u "${REDIS_URL:-$CACHE_DSN}" <<'CMD'
 ZREVRANGE orders:daily:2024-01-15 0 99 WITHSCORES
 PFCOUNT stats:dau:2024-01-15
 SCAN 0 MATCH user:* COUNT 100
