@@ -181,8 +181,8 @@ Only when the MCP tools are unavailable. Resolve the scheme before building — 
 DIR=$(mktemp -d)
 xcodebuild -list -json -workspace "$WORKSPACE"
 xcodebuild -showdestinations -workspace "$WORKSPACE" -scheme "$SCHEME"
-xcodebuild build -workspace "$WORKSPACE" -scheme "$SCHEME" -destination "$DESTINATION"
-xcodebuild test -workspace "$WORKSPACE" -scheme "$SCHEME" -destination "$DESTINATION" -resultBundlePath "$DIR/out.xcresult"
+LOG=$(mktemp); timeout -k 10 900 xcodebuild build -workspace "$WORKSPACE" -scheme "$SCHEME" -destination "$DESTINATION" > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"
+LOG=$(mktemp); timeout -k 10 900 xcodebuild test -workspace "$WORKSPACE" -scheme "$SCHEME" -destination "$DESTINATION" -resultBundlePath "$DIR/out.xcresult" > "$LOG" 2>&1; echo "rc=$? log=$LOG"; tail -20 "$LOG"
 xcrun xcresulttool get test-results summary --path "$DIR/out.xcresult"
 xcrun simctl list devices available
 ```

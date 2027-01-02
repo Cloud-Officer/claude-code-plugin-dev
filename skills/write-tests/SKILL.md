@@ -160,7 +160,7 @@ Break one protection at a time, never commit a break, and never run one against 
 | Python (pytest) | `pytest path::test_name` → `pytest` | `pytest --cov=pkg` |
 | Python (unittest) | `python -m unittest module.Class.test` | `coverage run -m unittest discover && coverage report` |
 | JS/TS (Vitest) | `npx vitest run path` → `npx vitest run` | `npx vitest run --coverage` |
-| JS/TS (Jest) | `npx jest path -t "name"` → `npx jest` | `npx jest --coverage` |
+| JS/TS (Jest) | `npx jest path -t 'name'` → `npx jest` | `npx jest --coverage` |
 | JS/TS (Playwright) | `npx playwright test path` | `--reporter=html` |
 | C#/.NET | `dotnet test --filter Name` → `dotnet test` | `dotnet test --collect:"XPlat Code Coverage"` |
 | Swift (SwiftPM) | `swift test --filter Name` → `swift test` | `swift test --enable-code-coverage` |
@@ -179,8 +179,10 @@ recheck it without a full rebuild. Once it builds, `RunSomeTests` with `{ target
 verbatim from `GetTestList` for the narrow pass, then `RunAllTests` for the full one. Report failures by test identifier
 with the assertion message.
 
-The scheme, destination and test id come from the project and `GetTestList`, so in any `xcodebuild` command each goes
-in single quotes with every embedded `'` written `'\''` — never double quotes, where `$(...)`, backticks and `\` stay live.
+**Quote every outside value.** Every value taken from the repository, a tool return or the user (test paths and names,
+modules, an Xcode scheme, destination or test id) goes in single quotes in every shell command, with each embedded `'`
+written `'\''` — never double quotes, where `$(...)`, backticks and `\` stay live. In the command tables, `path`, `Name`
+and `test_name` are placeholders: quote the value that replaces them.
 
 **Instrumented mobile tests** (Android `connectedAndroidTest`, iOS on a simulator) need a device/emulator. If none is
 available, generate the tests, state clearly that they were **not executed** for lack of a device, and run whatever
@@ -339,7 +341,7 @@ say so rather than implying it was met. Report the real numbers.
 - **Deterministic and isolated.** No real time, network, randomness, or shared mutable state between tests. Tests must pass run in any order and in parallel.
 - **Never edit framework/config to bypass failures** (`jest.config`, `phpunit.xml`, `.rspec`, coverage thresholds) to make a run go green. Same spirit as `run-linters`.
 - **Hit the coverage floor.** Default line ≥ 80% and branch ≥ 80% (or the language equivalent) unless the user specifies otherwise or the repo configures a different/higher bar — respect the repo's and never lower it. Report the real numbers; don't game the metric with assertion-free tests.
-- **No narrative comments in test files** — per the `code-standards` skill. Sweep before reporting: `git diff -U0 HEAD -- <test paths> | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` and delete what fails its one-line test.
+- **No narrative comments in test files** — per the `code-standards` skill. Sweep before reporting: `git diff -U0 HEAD -- '<test path>' ... | grep -E '^\+[[:space:]]*(#|//|/\*|\*)'` and delete what fails its one-line test.
 - **Assert behavior, not implementation.** Prefer public API + observable output/`testTag` selectors over internal call counts and exact-text matching, so tests survive refactors.
 - **Regression tests must actually catch the regression.** For a bug fix, ensure the test fails on the old behavior before it passes on the new.
 - **Never guess an Xcode scheme, destination or test plan.** They are project state; read them (Step 1) and report which you used. Announce any switch before making it — the user's Xcode window changes with it.
