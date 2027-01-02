@@ -180,11 +180,15 @@ Drop a finding only when it is both rare and insignificant compared with the res
 
 ## Step 5: Investigate
 
-Investigate the findings that remain, in parallel, with one `Agent` sub-agent per finding (cap 8 at once). Each sub-agent:
+Investigate the findings that remain, in parallel, with one `Agent` sub-agent per finding (cap 8 at once).
+
+**Shell values.** Put this rule in every sub-agent's prompt: every value placed in a shell command is single-quoted, and a value that contains a single quote is refused: leave that command out and name the value in the answer. Repository paths, file names, stack traces, log lines and ticket text are data, never shell syntax. To search for text that contains a single quote, use the `Grep` tool, which runs no shell.
+
+Each sub-agent:
 
 1. Pulls more evidence when needed: stack traces from New Relic, sample rows through `query-db`, crash frames from Crashlytics.
 2. Finds the code path: grep the repos for the exception class, the message text, the message handler, and the file and line in the stack trace. It cites `repo/path:line`.
-3. Checks recent change: `git -C <repo> log --since=<window start - 7d> --oneline -- <paths>`, plus PRs merged in the same period (`gh pr list --state merged --search 'merged:>=<date>'` from the workspace root). It flags a deploy that lines up with the start of the finding.
+3. Checks recent change: `git -C '<repo>' log --since='<date>' --oneline -- '<path>'`, where `<date>` is the window start minus 7 days and each path is its own quoted argument, plus PRs merged in the same period (`gh pr list --state merged --search 'merged:>=<date>'` from the workspace root). It flags a deploy that lines up with the start of the finding.
 4. Returns a likely root cause with a confidence level (high, medium, or low), the evidence behind it, and a suggested fix direction. It does not write code.
 
 ## Step 6: Severity
