@@ -73,6 +73,23 @@ describe('twilio skill value patterns', () => {
     }
   })
 
+  it('accepts a lookup of every documented package', () => {
+    const fields = patterns['Lookup packages (`Fields`)']
+    assert.ok(fields, 'no pattern row for Fields')
+    assert.match('line_type_intelligence,caller_name,sim_swap,call_forwarding,identity_match,reassigned_number', fields)
+    for (const bad of ['', 'caller_name,', 'caller_name sim_swap', "caller_name'", '$(id)']) assert.doesNotMatch(bad, fields, JSON.stringify(bad))
+  })
+
+  it('says where to find the values of an enum the tables do not list', () => {
+    const rule = flat(conventions.split('**Enum values.**')[1].split('\n\n')[0])
+    assert.match(rule, /A `…Method` field is `GET` or `POST`/)
+    for (const field of ['MachineDetection', 'RecordingChannels', 'StatusCallbackEvent']) assert.ok(rule.includes('`' + field + '`'), field)
+    assert.match(rule, /accept only a value its schema or description lists/)
+    const safe = new RegExp(/`(\^[^`]+\$)`/.exec(rule)[1])
+    for (const good of ['Enable', 'DetectMessageEnd', 'dual', 'in-progress']) assert.match(good, safe)
+    for (const bad of ["Enable'", '$(id)', 'a b', '-x', '']) assert.doesNotMatch(bad, safe, JSON.stringify(bad))
+  })
+
   it('accepts plain file paths and refuses names that lose the secret or run as a command', () => {
     const file = patterns['File path']
     assert.ok(file, 'no pattern row for File path')

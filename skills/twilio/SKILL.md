@@ -91,11 +91,17 @@ no row in the table, is **rejected, not cleaned up**: report it and do not build
 | Duration (`Timers.*`)          | `^P[0-9DTHMS]{2,20}$`                                                 | `PT1H`                                  |
 | Number search (`Contains`)     | `^[A-Za-z0-9*]{2,16}$`                                                | `514*****55`                            |
 | File path                      | `^[A-Za-z0-9._/-]{1,200}$`                                            | `secrets/twilio-key.txt`                |
-| Enum                           | one of the values the endpoint tables list                            | `sms`, `completed`                      |
+| Lookup packages (`Fields`)     | `^[a-z_]+(,[a-z_]+)*$`                                                | `caller_name,sim_swap`                  |
+| Enum                           | one of the values listed for that field (see below)                   | `sms`, `completed`                      |
 
 An area code is an integer, a boolean is the enum `true` or `false`, and a next-page link is checked as an HTTPS URL. A
-region, `UniqueName`, `Identity`, `Author`, alphanumeric sender, event type, locale or comma-separated `Fields` list
-uses the name pattern. A JSON `ContentVariables` is free text.
+region, `UniqueName`, `Identity`, `Author`, alphanumeric sender, event type or locale uses the name pattern. A JSON
+`ContentVariables` is free text.
+
+**Enum values.** Take them from the endpoint tables. A `…Method` field is `GET` or `POST`. When the tables name a field
+without its values (`MachineDetection`, `RecordingChannels`, `StatusCallbackEvent`), fetch the operation as in
+[Full Request Details](#full-request-details) and accept only a value its schema or description lists there that also
+matches `^[A-Za-z][A-Za-z0-9_-]*$`.
 
 **Free text** — a message `Body`, TwiML, a Conversations message, a friendly name that fails the name pattern — never
 goes on the command line. It travels on stdin from a quoted heredoc through `awk`, which drops the newline the heredoc
