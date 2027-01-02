@@ -163,3 +163,26 @@ describe('query-db heredoc terminator guard', () => {
     assert.match(quotingRule, /reported and never run/)
   })
 })
+
+describe('psql receives every query on stdin', () => {
+  const inlineQueries = (text) => [...text.matchAll(/\bpsql\b[^`\n]*\s-c\s+"([^"]*)"/g)].map((m) => m[1])
+  const indexStep = analyzeDb.split('\n').find((l) => l.startsWith('- **Indexes** — '))
+
+  for (const [skill, text] of [['query-db', queryDb], ['analyze-db', analyzeDb]]) {
+    it(`${skill} passes only the fixed connectivity literal with -c`, () => {
+      assert.deepEqual(inlineQueries(text), ['SELECT 1'])
+    })
+
+    it(`${skill} uses no psql variable in place of a literal identifier`, () => {
+      assert.doesNotMatch(text, /:'\w+'/)
+      assert.doesNotMatch(text, /\bpsql\b[^`\n]*\s-v\s/)
+    })
+  }
+
+  it('analyze-db reads PostgreSQL indexes through the quoted heredoc with a validated table name', () => {
+    const postgres = indexStep.split('PostgreSQL: ')[1].split('MongoDB: ')[0]
+    assert.ok(codeSpans(postgres).includes("psql -f - <<'SQL'"))
+    assert.ok(codeSpans(postgres).includes("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = '<table>';"))
+    assert.match(postgres, /validated/)
+  })
+})
