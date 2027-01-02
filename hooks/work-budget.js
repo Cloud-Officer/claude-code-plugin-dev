@@ -130,14 +130,15 @@ function recordRun(input, state, deps) {
   if (code === 124 || code === 137) messages.push('A run hit its hard limit and was killed (rc=' + code + '). Tell the user which command it was. Find out why from the saved log before running anything again, and do not state a cause you have not checked.')
 
   for (const key of new Set(found.map(item => item.key))) {
+    const label = key.replace(/[`\\\p{Cc}]+/gu, ' ').slice(0, 120)
     const last = state.runs[key] ?? { failures: 0 }
     const failures = background ? last.failures : code === 0 ? 0 : last.failures + 1
 
     if (hash && last.hash === hash && last.repeatTold !== hash) {
-      messages.push('No progress: `' + key + '` ran again and no file changed since its previous run. Read the saved log instead of running it again.')
+      messages.push('No progress: `' + label + '` ran again and no file changed since its previous run. Read the saved log instead of running it again.')
       last.repeatTold = hash
     }
-    if (failures === MAX_FAILURES) messages.push('No progress: `' + key + '` failed ' + MAX_FAILURES + ' times in a row. Stop this approach, tell the user what fails, and either change approach or report it as the blocker.')
+    if (failures === MAX_FAILURES) messages.push('No progress: `' + label + '` failed ' + MAX_FAILURES + ' times in a row. Stop this approach, tell the user what fails, and either change approach or report it as the blocker.')
 
     state.runs[key] = { ...last, failures, hash: hash ?? null }
   }
