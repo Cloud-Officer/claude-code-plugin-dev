@@ -187,7 +187,7 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    GROUP BY app_version
    ```
 
-   A version with no row has zero crashed users and zero fatal events.
+   A version with no row has zero crashed users and zero fatal events. In this step and step 6, an empty result is a valid answer and not a failed query: show it with its query and go on. When step 5 returns no row at all, read the crash table's first event for step 3 with ``SELECT MIN(event_timestamp) AS table_starts FROM `PROJECT.DATASET.TABLE` ``; when that is empty too, answer **HOLD**.
 
    **Only when the user typed the user counts**, there is no sessions table to join. Run this query instead, use `crashed_installations` as the crashed users, and label it in the report as installations not tied to a session.
 
@@ -236,10 +236,11 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    ```
 
 8. **Verdict**, using the gate thresholds in the rules file, checked in this order:
-   1. **HOLD** when user counts are missing, the window is under a day or cut short, either version has fewer users than the minimum, or step 7 answered **HOLD** because the counts are inconsistent or the unmatched share is above its maximum.
-   2. **HALT** when `z` reaches the significance value **and** `difference` is at least the minimum regression; also when the user reports that Play Console shows the new release above a bad-behaviour threshold.
-   3. **HOLD** when a fatal issue seen only in the new version reaches the new-issue count in the rules file.
-   4. **PROCEED** otherwise.
+   1. **HALT** when the user reports that Play Console shows the new release above a bad-behaviour threshold, even when an earlier step answered **HOLD**.
+   2. **HOLD** when user counts are missing, the window is under a day or cut short, either version has fewer users than the minimum, or step 7 answered **HOLD** because the counts are inconsistent or the unmatched share is above its maximum.
+   3. **HALT** when `z` reaches the significance value **and** `difference` is at least the minimum regression.
+   4. **HOLD** when a fatal issue seen only in the new version reaches the new-issue count in the rules file.
+   5. **PROCEED** otherwise.
 9. **Report** the verdict first, then the four counts, each version's fatal and unmatched fatal events, the window (dates and `@days`), `z` and `difference`, the thresholds used, where the user counts came from, and the new-only fatal issues. Present the shares only as the comparison between the two versions, never as a crash rate.
 10. **Play Console numbers.** Always end by listing Play's bad-behaviour thresholds from the rules file (user-perceived crash rate 1.09%, user-perceived ANR rate 0.47%, 8% per phone model) as values the user must check in Play Console → Android vitals for the new release. They are measured by Google per daily active user and are never computed from, or compared with, Crashlytics data.
 

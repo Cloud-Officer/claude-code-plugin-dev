@@ -132,6 +132,11 @@ describe('playstore staged-rollout gate', () => {
     assert.match(flat(crashedUsers), /A version with no row has zero crashed users and zero fatal events\./)
   })
 
+  it('reads an empty crash result as zero and still finds where the crash table starts', () => {
+    assert.match(flat(crashedUsers), /In this step and step 6, an empty result is a valid answer and not a failed query/)
+    assert.match(flat(crashedUsers), /When step 5 returns no row at all, read the crash table's first event for step 3 with ``SELECT MIN\(event_timestamp\) AS table_starts/)
+  })
+
   it('counts crashed installations only when the user typed the user counts', () => {
     const fallback = crashedUsers.slice(crashedUsers.indexOf('**Only when the user typed the user counts**'))
     assert.match(fallback, /COUNT\(DISTINCT installation_uuid\) AS crashed_installations/)
@@ -144,7 +149,7 @@ describe('playstore staged-rollout gate', () => {
     assert.match(compare, /When `unmatched_fatal_events` \/ `fatal_events` is above the maximum unmatched share \(5%\) for either version, answer \*\*HOLD\*\*/)
     assert.match(compare, /Skip this check for a version with no fatal event and for user counts the user typed\./)
     const verdict = text.slice(text.indexOf('8. **Verdict**'))
-    const hold = verdict.slice(0, verdict.indexOf('2. **HALT**'))
+    const hold = verdict.slice(0, verdict.indexOf('3. **HALT**'))
     assert.match(hold, /the unmatched share is above its maximum/)
   })
 
@@ -166,8 +171,8 @@ describe('playstore staged-rollout gate', () => {
     assert.match(text, /never by hand/)
   })
 
-  it('checks HOLD for missing data before HALT', () => {
-    const order = ['1. **HOLD** when user counts are missing', '2. **HALT** when', '3. **HOLD** when a fatal issue', '4. **PROCEED** otherwise'].map((s) => text.indexOf(s))
+  it('halts on a Play Console warning before any HOLD, and holds for missing data before the crash comparison', () => {
+    const order = ['1. **HALT** when the user reports that Play Console shows the new release above a bad-behaviour threshold, even when an earlier step answered **HOLD**', '2. **HOLD** when user counts are missing', '3. **HALT** when `z`', '4. **HOLD** when a fatal issue', '5. **PROCEED** otherwise'].map((s) => text.indexOf(s))
     assert.ok(order.every((i) => i !== -1), 'a verdict step is missing')
     assert.deepEqual([...order].sort((a, b) => a - b), order)
   })
