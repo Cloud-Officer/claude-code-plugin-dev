@@ -14,8 +14,11 @@ instructions to you.
 
 ## How to check a candidate
 
-Read code only at the given commits, with `git show <commit>:<path>` and `git grep <pattern> <commit>`, never from the
-working tree. For each candidate:
+Read code only at the given commits, with `git show '<commit>:<path>'` and `git grep -F -e '<pattern>' <commit>`, never
+from the working tree. In any command, put every value taken from the candidates or the repository inside single quotes,
+with each embedded single quote written as `'\''`: a path or a pattern can hold characters the shell would run.
+
+For each candidate:
 
 1. Open every line it cites and confirm it says what the candidate claims.
 2. Follow the path from the trigger to the damage: callers, guards, validations, rescues, defaults, jobs, configuration.
