@@ -48,6 +48,16 @@ describe('playstore pre-submission check', () => {
     assert.match(check, /An AAB skips this step/)
   })
 
+  it('escapes embedded single quotes in every path the 16 KB step puts into a command', () => {
+    const step = check.slice(check.indexOf('7. **16 KB page size.**'), check.indexOf('8. **Report**'))
+    const rule = "write every path substituted into a command in this step single-quoted, with each embedded single quote written `'\\''`"
+    assert.ok(step.includes(rule), 'the escaping rule is missing')
+    assert.ok(step.indexOf(rule) < step.indexOf('unzip -q -o'), 'the rule comes after the first command it covers')
+    const commands = [...step.matchAll(/`([^`]*<(?:file|artefact)>[^`]*)`/g)].map((m) => m[1])
+    assert.equal(commands.length, 5)
+    for (const command of commands) assert.match(command, /'<(file|artefact)>'/, command)
+  })
+
   it('never edits the project', () => {
     assert.match(check, /never edits the project/)
   })
