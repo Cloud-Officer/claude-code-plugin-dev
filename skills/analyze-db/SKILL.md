@@ -66,7 +66,7 @@ Never print a connection variable's value. List which are defined by name only: 
 
 **1. Pick the environment** — once, before the first connection: an environment the user named (`on prod`, `beta`, `/co-dev:analyze-db rc`); else `DB_ENV`; else the only entry of `DB_ENVS`; else ask with `AskUserQuestion`, one option per `DB_ENVS` entry. A name not listed in `DB_ENVS` is refused, never guessed. Analyze one environment per run; Step 9 records it in the "Last verified" line.
 
-**2. Use that environment's variables.** In every command in this file, write each connection variable `$VAR` as `${VAR_<ENV>:-$VAR}`, and the Redis URL as `${REDIS_URL_<ENV>:-${CACHE_DSN_<ENV>:-${REDIS_URL:-$CACHE_DSN}}}`. For beta:
+**2. Use that environment's variables.** In every command in this file, write each connection variable `$VAR` as `${VAR_<ENV>:-$VAR}`, and the Redis URL `${REDIS_URL:-$CACHE_DSN}` as `${REDIS_URL_<ENV>:-${CACHE_DSN_<ENV>:-${REDIS_URL:-$CACHE_DSN}}}`. For beta:
 
 ```bash
 MYSQL_PWD="${MYSQL_PASS_BETA:-$MYSQL_PASS}" mysql -h "${MYSQL_HOST_BETA:-$MYSQL_HOST}" -P "${MYSQL_PORT_BETA:-$MYSQL_PORT}" -u "${MYSQL_USER_BETA:-$MYSQL_USER}" "${MYSQL_DB_BETA:-$MYSQL_DB}" <<'SQL'
@@ -120,14 +120,16 @@ A single-quoted here-string expands nothing, exactly like a quoted heredoc. Its 
 
 **Which `mysql` to run — once per conversation, before the first MySQL command.** Homebrew's current `mysql` and `mysql-client` (9.x and later) no longer ship the `mysql_native_password` plugin, so they cannot log in to a server whose user still authenticates with it (`ERROR 2059 (HY000): Authentication plugin 'mysql_native_password' cannot be loaded`). Run `ls -1 /opt/homebrew/opt/mysql@8.4/bin/mysql /opt/homebrew/opt/mysql-client@8.4/bin/mysql /usr/local/opt/mysql@8.4/bin/mysql /usr/local/opt/mysql-client@8.4/bin/mysql 2>/dev/null` as its own command. When it prints a path, run the first path it prints in place of `mysql` in every MySQL command of this skill, the Step 6 connectivity ping included; when it prints nothing, run `mysql`. If a MySQL command then fails with error 2059, report it, tell the user to run `brew install mysql@8.4`, and stop.
 
+**Elasticsearch API key.** `ES_API_KEY` is optional. Every Elasticsearch command in this file is written with its header, `-H "Authorization: ApiKey $ES_API_KEY"` (`${ES_API_KEY_<ENV>:-$ES_API_KEY}` when `DB_ENVS` is set); when it is unset, leave the header out and run the command without it: never stop or ask for it.
+
 | Database | Connect / Query | List schema |
 | -------- | --------------- | ----------- |
 | MySQL | `MYSQL_PWD="$MYSQL_PASS" mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DB" <<'SQL'` (query on stdin) | `SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_rows DESC;` (estimates, instant) |
 | PostgreSQL | `psql -f - <<'SQL'` (query on stdin) | `SELECT schemaname, relname, n_live_tup FROM pg_stat_user_tables ORDER BY n_live_tup DESC;` |
 | SQLite | `sqlite3 "$SQLITE_DB" <<'SQL'` (query on stdin) | `SELECT name FROM sqlite_master WHERE type='table';` |
 | MongoDB | `mongosh "$MONGODB_URI" --quiet <<'JS'` (script piped on stdin; never `--file -`, which `mongosh` reads as a file named `-`) | `db.getCollectionNames().forEach(c => print(c + ': ' + db[c].estimatedDocumentCount()))` |
-| Elasticsearch | `curl -s "$ES_URL/<endpoint>"` (add `-H "Authorization: ApiKey $ES_API_KEY"` if set) | `curl -s "$ES_URL/_cat/indices?v&h=index,docs.count,store.size"` |
-| Redis | `redis-cli -u "$REDIS_URL" <<'CMD'` (one command per line on stdin) | `DBSIZE`, `SCAN 0 MATCH "<pattern>" COUNT 100` (both on stdin) |
+| Elasticsearch | `curl -s "$ES_URL/<endpoint>" -H "Authorization: ApiKey $ES_API_KEY"` | `curl -s "$ES_URL/_cat/indices?v&h=index,docs.count,store.size" -H "Authorization: ApiKey $ES_API_KEY"` |
+| Redis | `redis-cli -u "${REDIS_URL:-$CACHE_DSN}" <<'CMD'` (one command per line on stdin) | `DBSIZE`, `SCAN 0 MATCH "<pattern>" COUNT 100` (both on stdin) |
 | BigQuery | `bq query --use_legacy_sql=false --format=prettyjson --project_id="$BQ_PROJECT" <<'SQL'` (query on stdin) | inside Step 7's `for ds` loop: `bq ls --project_id="$BQ_PROJECT" "$ds"`; `bq show --schema --format=prettyjson --project_id="$BQ_PROJECT" "$ds.<table>"` |
 
 ## Steps
@@ -237,8 +239,8 @@ When `DB_ENVS` is set, first pick the environment and bring its tunnel up ([Envi
 | MySQL | `MYSQL_PWD="$MYSQL_PASS" mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" "$MYSQL_DB" -e "SELECT 1"` |
 | PostgreSQL | `psql -c "SELECT 1"` |
 | MongoDB | `mongosh "$MONGODB_URI" --eval "db.runCommand({ping: 1})"` |
-| Elasticsearch | `curl -s "$ES_URL/_cluster/health"` |
-| Redis | `redis-cli -u "$REDIS_URL" PING` |
+| Elasticsearch | `curl -s "$ES_URL/_cluster/health" -H "Authorization: ApiKey $ES_API_KEY"` |
+| Redis | `redis-cli -u "${REDIS_URL:-$CACHE_DSN}" PING` |
 | BigQuery | `bq query --use_legacy_sql=false --project_id="$BQ_PROJECT" "SELECT 1"` (if it fails, ask the user to run `gcloud auth application-default login` and `gcloud auth application-default set-quota-project $BQ_PROJECT`) |
 
 If a test fails, output the missing env var(s) and ask the user to set them. Wait for confirmation.
@@ -261,7 +263,7 @@ If the user declines or can't provide credentials, **skip Steps 7-8** and procee
 
 Use the schema commands from the "CLI Command Reference" table above, then for each table/collection capture:
 
-- **Indexes** — MySQL: `SHOW INDEX FROM <table>;` sent via the stdin heredoc, with `<table>` already validated against `^[A-Za-z0-9_]+$` by the interpolation rule, so it needs no identifier quoting (a backtick-quoted name inside a double-quoted `-e` argument is shell command substitution — the form this rule exists to prevent). PostgreSQL: `psql -v tbl="<table>" -c "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = :'tbl';"`. MongoDB: `db.getCollection("<coll>").getIndexes()`. Elasticsearch: `curl -s "$ES_URL/<index>/_mapping" | jq` with `<index>` URL-encoded.
+- **Indexes** — MySQL: `SHOW INDEX FROM <table>;` sent via the stdin heredoc, with `<table>` already validated against `^[A-Za-z0-9_]+$` by the interpolation rule, so it needs no identifier quoting (a backtick-quoted name inside a double-quoted `-e` argument is shell command substitution — the form this rule exists to prevent). PostgreSQL: `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = '<table>';` sent via `psql -f - <<'SQL'`, with the same validated `<table>` written literally into the body. MongoDB: `db.getCollection("<coll>").getIndexes()`. Elasticsearch: `curl -s "$ES_URL/<index>/_mapping" -H "Authorization: ApiKey $ES_API_KEY" | jq` with `<index>` URL-encoded.
 - **Date ranges** — `SELECT MIN(created_at), MAX(created_at) FROM <table>;` (or MongoDB `$min`/`$max` aggregation).
 - **Sample document** — MongoDB `db.<coll>.findOne()`; Redis `HGETALL`/`TTL`, key names on the stdin heredoc as escaped double-quoted strings, keys with control bytes skipped, per the interpolation rule.
 - **BigQuery** — iterate datasets: `for ds in $(echo "$BQ_DATASETS" | tr ',' ' '); do echo "=== $ds ==="; bq ls --project_id="$BQ_PROJECT" "$ds"; done`. For each table, inside the same `for ds` loop: `bq show --schema --format=prettyjson --project_id="$BQ_PROJECT" "$ds.<table>"` and `bq show --project_id="$BQ_PROJECT" "$ds.<table>"` (row count, partitioning).
@@ -346,7 +348,7 @@ Required sections:
 Required sections:
 
 1. **Database Type** — Elasticsearch.
-2. **CLI Command** — `curl -s "$ES_URL"`.
+2. **CLI Command** — `curl -s "$ES_URL" -H "Authorization: ApiKey $ES_API_KEY"`.
 3. **Framework** — FOSElastica / elasticsearch-py / elastic4s.
 4. **Index Overview**.
 5. **All Indices** — `Index | Purpose | Key Fields | Doc Count`.
@@ -361,7 +363,7 @@ Required sections:
 Required sections:
 
 1. **Database Type** — Redis.
-2. **CLI Command** — `redis-cli -u "$REDIS_URL"`.
+2. **CLI Command** — `redis-cli -u "${REDIS_URL:-$CACHE_DSN}"`.
 3. **Framework** — ioredis / redis-py / Predis.
 4. **Data Overview**.
 5. **Key Patterns** — `Pattern | Type | Purpose` (e.g. `user:{id}` Hash, `cache:product:{id}` String/JSON, `stats:pageviews` HyperLogLog).
