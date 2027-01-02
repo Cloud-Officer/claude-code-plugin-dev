@@ -225,8 +225,10 @@ JS
 
 ### Elasticsearch
 
+**Elasticsearch API key.** `ES_API_KEY` is optional. Every Elasticsearch command in this file is written with its header, `-H "Authorization: ApiKey $ES_API_KEY"` (`${ES_API_KEY_<ENV>:-$ES_API_KEY}` when `DB_ENVS` is set); when it is unset, leave the header out and run the command without it: never stop or ask for it.
+
 ```bash
-curl -s "$ES_URL/index/_search" -H "Content-Type: application/json" -d @- <<'JSON'
+curl -s "$ES_URL/index/_search" -H "Authorization: ApiKey $ES_API_KEY" -H "Content-Type: application/json" -d @- <<'JSON'
 JSON_QUERY
 JSON
 ```
@@ -310,7 +312,7 @@ Look for the "CLI Command" section in `docs/db.md`. It specifies the command to 
 | PostgreSQL    | `psql -c "SELECT 1"`                                                                                                    |
 | SQLite        | `sqlite3 "$SQLITE_DB" "SELECT 1"`                                                                                       |
 | MongoDB       | `mongosh "$MONGODB_URI" --eval "db.runCommand({ping: 1})"`                                                              |
-| Elasticsearch | `curl -s "$ES_URL/_cluster/health"`                                                                                     |
+| Elasticsearch | `curl -s "$ES_URL/_cluster/health" -H "Authorization: ApiKey $ES_API_KEY"`                                              |
 | Redis         | `redis-cli -u "${REDIS_URL:-$CACHE_DSN}" PING`                                                                          |
 | BigQuery      | `bq query --use_legacy_sql=false --project_id="$BQ_PROJECT" "SELECT 1"` (auth: `gcloud auth application-default login`) |
 
@@ -444,7 +446,7 @@ JS
 #### For Elasticsearch
 
 ```bash
-curl -s "$ES_URL/orders/_search" -H "Content-Type: application/json" -d @- <<'JSON'
+curl -s "$ES_URL/orders/_search" -H "Authorization: ApiKey $ES_API_KEY" -H "Content-Type: application/json" -d @- <<'JSON'
 {
   "size": 0,
   "query": {
@@ -549,7 +551,7 @@ Run the appropriate CLI command with the generated query.
 - **PostgreSQL**: Use `-f -` with a quoted heredoc (see Step 6), `-t` for tuples only (no headers), `-A` for unaligned output
 - **SQLite**: Pass the query on stdin via a quoted heredoc (see Step 6), `-header` for column headers, `-csv` or `-json` for output format
 - **MongoDB**: Pipe the script on stdin with a quoted heredoc and `--quiet` (see Step 6); never `--file -`
-- **Elasticsearch**: Use `curl` with `-s` (silent) and `-d @-` reading the body from a quoted heredoc; pipe to `jq` for formatting
+- **Elasticsearch**: Use `curl` with `-s` (silent), `-H "Authorization: ApiKey $ES_API_KEY"` when the key is set, and `-d @-` reading the body from a quoted heredoc; pipe to `jq` for formatting
 - **Redis**: Commands go to `redis-cli` on stdin via a quoted heredoc, one per line
 
 ### 9. Present results
