@@ -96,7 +96,7 @@ Checks a local Android project against Google Play's release rules before an upl
    - **16 KB page size** — see the next step.
 7. **16 KB page size.** Look for a built artefact: Glob `<module>/build/outputs/bundle/release/*.aab` and `<module>/build/outputs/apk/release/*.apk`, or use the path the user gives. With none, report the step as **not run: no release build** and suggest building one.
    1. Run `echo "$ANDROID_HOME"`. If it is empty, report **not run: `ANDROID_HOME` not set**.
-   2. Run `mktemp -d` and use the printed path as `<dir>` below, written out literally in each command.
+   2. Run `mktemp -d` and use the printed path as `<dir>` below, and write every path substituted into a command in this step single-quoted, with each embedded single quote written `'\''`.
    3. Extract only the native libraries: `unzip -q -o '<artefact>' '*.so' -d '<dir>/out'`. If unzip reports that nothing matched, the app has no native code and passes.
    4. Glob `<dir>/out/**/lib/arm64-v8a/*.so` and `<dir>/out/**/lib/x86_64/*.so` (32-bit ABIs are not checked). For each file run `"$ANDROID_HOME"/ndk/<version>/toolchains/llvm/prebuilt/<host>/bin/llvm-readelf -lW '<file>'` (Glob `$ANDROID_HOME/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf` with the path `echo` printed to pick the newest; `"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/<host>/bin/llvm-readelf -lW '<file>'` when that variable is set). Without an NDK, `objdump -p '<file>'` prints the same headers on macOS, where `align 2**14` means `0x4000`. Every `LOAD` line must have an alignment of at least `0x4000`; name each library that does not.
    5. For an APK only, also run `"$ANDROID_HOME"/build-tools/<version>/zipalign -v -c -P 16 4 '<artefact>'` with build-tools 35.0.0 or later (Glob `$ANDROID_HOME/build-tools/*/zipalign`). The last line must say `Verification successful`. An AAB skips this step: Play aligns the APKs it builds from it.
@@ -156,13 +156,46 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    GROUP BY app_version
    ```
 
-5. **Crashed users per version** (Crashlytics Android table, through the `crashlytics` skill, same window; `error_type = 'FATAL'` because `is_fatal` is deprecated):
+5. **Crashed users per version** (Crashlytics Android table joined to the sessions table, through the `crashlytics` skill, same window; `error_type = 'FATAL'` because `is_fatal` is deprecated). Each fatal crash is tied to its session through `firebase_session_id`, so crashed users are counted as the same `instance_id` as step 4's users:
+
+   ```sql
+   WITH sessions AS (
+     SELECT DISTINCT session_id, instance_id
+     FROM `SESSIONS_TABLE`
+     WHERE (application.display_version = @new_version
+            AND event_timestamp >= @new_since
+            AND event_timestamp < TIMESTAMP_ADD(@new_since, INTERVAL @days DAY))
+        OR (application.display_version = @previous_version
+            AND event_timestamp >= @previous_since
+            AND event_timestamp < TIMESTAMP_ADD(@previous_since, INTERVAL @days DAY))
+   )
+   SELECT
+     c.application.display_version AS app_version,
+     COUNT(DISTINCT c.event_id) AS fatal_events,
+     COUNT(DISTINCT s.instance_id) AS crashed_users,
+     COUNT(DISTINCT IF(s.instance_id IS NULL, c.event_id, NULL)) AS unmatched_fatal_events,
+     (SELECT MIN(event_timestamp) FROM `PROJECT.DATASET.TABLE`) AS table_starts
+   FROM `PROJECT.DATASET.TABLE` AS c
+   LEFT JOIN sessions AS s ON s.session_id = c.firebase_session_id
+   WHERE c.error_type = 'FATAL'
+     AND ((c.application.display_version = @new_version
+           AND c.event_timestamp >= @new_since
+           AND c.event_timestamp < TIMESTAMP_ADD(@new_since, INTERVAL @days DAY))
+       OR (c.application.display_version = @previous_version
+           AND c.event_timestamp >= @previous_since
+           AND c.event_timestamp < TIMESTAMP_ADD(@previous_since, INTERVAL @days DAY)))
+   GROUP BY app_version
+   ```
+
+   A version with no row has zero crashed users and zero fatal events. In this step and step 6, an empty result is a valid answer and not a failed query: show it with its query and go on. When step 5 returns no row at all, read the crash table's first event for step 3 with ``SELECT MIN(event_timestamp) AS table_starts FROM `PROJECT.DATASET.TABLE` ``; when that is empty too, answer **HOLD**.
+
+   **Only when the user typed the user counts**, there is no sessions table to join. Run this query instead, use `crashed_installations` as the crashed users, and label it in the report as installations not tied to a session.
 
    ```sql
    SELECT
      application.display_version AS app_version,
-     COUNT(*) AS fatal_crashes,
-     COUNT(DISTINCT installation_uuid) AS crashed_users,
+     COUNT(DISTINCT event_id) AS fatal_events,
+     COUNT(DISTINCT installation_uuid) AS crashed_installations,
      (SELECT MIN(event_timestamp) FROM `PROJECT.DATASET.TABLE`) AS table_starts
    FROM `PROJECT.DATASET.TABLE`
    WHERE error_type = 'FATAL'
@@ -175,7 +208,6 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    GROUP BY app_version
    ```
 
-   A version with no row has zero crashed users.
 6. **Fatal issues only in the new version:**
 
    ```sql
@@ -197,18 +229,19 @@ The Play MCP server has no release, track or vitals tools, so this skill **never
    LIMIT 20
    ```
 
-7. **Compare.** Check that all four counts are whole numbers, that each version has users, and that crashed users do not exceed users; otherwise answer **HOLD** and show the counts. Then compute the one-sided two-proportion test with `jq`, never by hand, putting the four counts in place of `CN` (crashed users, new), `UN` (users, new), `CP` and `UP` (previous):
+7. **Compare.** Check that all four counts are whole numbers, that each version has users, and that crashed users do not exceed users; otherwise answer **HOLD** and show the counts. When `unmatched_fatal_events` / `fatal_events` is above the maximum unmatched share (5%) for either version, answer **HOLD**: too many crashes could not be tied to a user, and the sessions table can lag up to a day behind the crash table. Compute each share with `jq -n --argjson u UNMATCHED --argjson f FATAL '$u/$f'`. Skip this check for a version with no fatal event and for user counts the user typed. Then compute the one-sided two-proportion test with `jq`, never by hand, putting the four counts in place of `CN` (crashed users, new), `UN` (users, new), `CP` and `UP` (previous):
 
    ```bash
    jq -n --argjson cn CN --argjson un UN --argjson cp CP --argjson up UP '($cn/$un) as $pn | ($cp/$up) as $pp | (($cn+$cp)/($un+$up)) as $p | {new_share: $pn, previous_share: $pp, difference: ($pn-$pp), z: (if $p == 0 or $p == 1 then 0 else (($pn-$pp)/(($p*(1-$p)*(1/$un+1/$up))|sqrt)) end)}'
    ```
 
 8. **Verdict**, using the gate thresholds in the rules file, checked in this order:
-   1. **HOLD** when user counts are missing, the window is under a day or cut short, or either version has fewer users than the minimum.
-   2. **HALT** when `z` reaches the significance value **and** `difference` is at least the minimum regression; also when the user reports that Play Console shows the new release above a bad-behaviour threshold.
-   3. **HOLD** when a fatal issue seen only in the new version reaches the new-issue count in the rules file.
-   4. **PROCEED** otherwise.
-9. **Report** the verdict first, then the four counts, the window (dates and `@days`), `z` and `difference`, the thresholds used, where the user counts came from, and the new-only fatal issues. Present the shares only as the comparison between the two versions, never as a crash rate.
+   1. **HALT** when the user reports that Play Console shows the new release above a bad-behaviour threshold, even when an earlier step answered **HOLD**.
+   2. **HOLD** when user counts are missing, the window is under a day or cut short, either version has fewer users than the minimum, or step 7 answered **HOLD** because the counts are inconsistent or the unmatched share is above its maximum.
+   3. **HALT** when `z` reaches the significance value **and** `difference` is at least the minimum regression.
+   4. **HOLD** when a fatal issue seen only in the new version reaches the new-issue count in the rules file.
+   5. **PROCEED** otherwise.
+9. **Report** the verdict first, then the four counts, each version's fatal and unmatched fatal events, the window (dates and `@days`), `z` and `difference`, the thresholds used, where the user counts came from, and the new-only fatal issues. Present the shares only as the comparison between the two versions, never as a crash rate.
 10. **Play Console numbers.** Always end by listing Play's bad-behaviour thresholds from the rules file (user-perceived crash rate 1.09%, user-perceived ANR rate 0.47%, 8% per phone model) as values the user must check in Play Console → Android vitals for the new release. They are measured by Google per daily active user and are never computed from, or compared with, Crashlytics data.
 
 ## Important Rules
